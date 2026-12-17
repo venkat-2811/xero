@@ -1,0 +1,217 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ArrowLeft, ExternalLink, MapPin, Phone } from "lucide-react";
+import { AdminMap } from "@/components/admin/AdminMap";
+import { RangeTabs } from "@/components/admin/AdminNav";
+import { Kpi, StatusPill, Table } from "@/components/admin/ui";
+import { computeShopStats, dailySeries, fmtWhen, loadAdminData, parseRange, rangeStart, RANGES } from "@/lib/admin-data";
+import { fmtDate, invoiceLabel, PLAN_NAME } from "@/lib/billing-shared";
+import { rupees } from "@/lib/pricing";
+import { directionsUrl } from "@/lib/geo";
+import { linkAccount, settleInvoice } from "../../actions";
+
+export default async function AdminShop({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ r?: string }>;
+}) {
+  const { id } = await params;
+  const r = parseRange((await searchParams).r);
+  const data = await loadAdminData({ since: rangeStart(r), shopId: id });
+  const s = computeShopStats(data)[0];
+  if (!s) notFound();
+  const shop = s.shop;
+  const series = dailySeries(data.orders, 30);
+  const maxDay = Math.max(1, ...series.map((d) => d.value));
+  const rangeLabel = RANGES.find((x) => x.key === r)!.label.toLowerCase();
+  const cash = data.orders.filter((o) => o.payment_method === "counter" && o.billable_at);
+  const online = data.orders.filter((o) => o.payment_method === "online" && o.billable_at);
+
+  return (
+    <div className="space-y-5">
+      <Link href="/admin/shops" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink">
+        <ArrowLeft size={15} /> All shops
+      </Link>
+
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2 flex-wrap">
+            {shop.name}
+            <span
+              className={`pill text-xs ${
+                s.status === "open" ? "bg-mint text-brand-dark" : s.status === "paused" ? "bg-[#fef2f2] text-danger" : "bg-slate-100 text-muted"
+              }`}
+            >
+              {s.status === "paused" ? "paused · overdue bill" : s.status}
+            </span>
+          </h1>
+          <p className="text-sm text-muted mt-1">
+            {shop.owner_name} ·{" "}
+            <a href={`tel:${shop.phone}`} className="inline-flex items-center gap-1 hover:text-ink">
+              <Phone size={13} /> {shop.phone}
+            </a>{" "}
+            · joined {fmtWhen(shop.created_at)} · {s.plan ? PLAN_NAME[s.plan] : "no plan"}
+            {s.pendingPlan && ` → ${PLAN_NAME[s.pendingPlan.plan]} from ${fmtDate(s.pendingPlan.starts_on, { day: "numeric", month: "short" })}`}
+          </p>
+          <p className="text-sm text-muted flex items-center gap-1">
+            <MapPin size={13} /> {shop.address}, {shop.area}, {shop.city}
+            {shop.hours && ` · ${shop.hours}`}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <a href={`/s/${shop.slug}?src=qr`} target="_blank" rel="noreferrer" className="btn-ghost h-9 text-sm">
+            Order page <ExternalLink size={14} />
+          </a>
+          {shop.lat != null && shop.lng != null && (
+            <a href={directionsUrl(shop.lat, shop.lng)} target="_blank" rel="noreferrer" className="btn-ghost h-9 text-sm">
+              Directions <ExternalLink size={14} />
+            </a>
+          )}
+        </div>
+      </div>
+
+      <div className="flex justify-end">
+        <RangeTabs current={r} base={`/admin/shops/${id}`} />
+      </div>
+
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Kpi dark label="Paid to Xero (all time)" value={rupees(s.paidToXero)} sub={`${rupees(s.billed)} billed in total`} />
+        <Kpi label="Pending" value={rupees(s.pending)} sub={s.overdue ? `${rupees(s.overdue)} overdue` : "nothing overdue"} warn={s.overdue > 0} />
+        <Kpi label="Fee this week (not billed)" value={rupees(s.unbilledFee)} sub={s.plan === "monthly" ? "on ₹399/month" : "billed next Monday"} />
+        <Kpi label="Order value" value={rupees(s.orderValue)} sub={`printed, ${rangeLabel}`} />
+        <Kpi label="Orders" value={String(s.orders)} sub={`${s.printedOrders} printed · ${s.cancelled} cancelled`} />
+        <Kpi label="Pages printed" value={s.pages.toLocaleString("en-IN")} sub={rangeLabel} />
+        <Kpi label="Cash vs online" value={`${cash.length} / ${online.length}`} sub="printed orders" />
+        <Kpi label="In queue now" value={String(s.activeNow)} sub={`last order ${fmtWhen(s.lastOrderAt)}`} />
+      </section>
+
+      <section className="grid lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-4">
+        <div className="card p-4">
+          <h2 className="font-semibold text-sm">Order value per day</h2>
+          <div className="mt-4 flex items-end gap-1 h-40">
+            {series.map((d) => (
+              <div key={d.day} className="flex-1 h-full flex flex-col justify-end min-w-0">
+                <div
+                  className={`w-full rounded-t ${d.value ? "bg-brand" : "bg-line"}`}
+                  style={{ height: `${Math.max(2, (d.value / maxDay) * 100)}%` }}
+                  title={`${d.day}: ${d.orders} orders, ${rupees(Math.round(d.value))}, ${d.pages} pages`}
+                />
+              </div>
+            ))}
+          </div>
+          <p className="mt-1 text-[10px] text-muted">Last 30 days of the selected range</p>
+        </div>
+        <div className="card p-3">
+          {shop.lat != null && shop.lng != null ? (
+            <AdminMap
+              height={200}
+              shops={[{ id: shop.id, name: shop.name, area: shop.area, lat: shop.lat, lng: shop.lng, status: s.status, orders: s.orders, value: s.orderValue }]}
+            />
+          ) : (
+            <p className="p-6 text-sm text-warn">No location saved. Ask the owner to press “Use my location” in Shop settings while at the shop.</p>
+          )}
+        </div>
+      </section>
+
+      <section className="card overflow-hidden">
+        <h2 className="p-4 font-semibold text-sm">Bills</h2>
+        <Table
+          head={["Period", "Orders", "Fee", "Carried in", "Amount", "Status", "Due / paid", ""]}
+          rows={data.invoices.map((i) => {
+            const late = i.status === "open" && i.due_at && new Date(i.due_at) < new Date();
+            return [
+              invoiceLabel(i),
+              i.plan === "commission" ? `${i.orders_count} · ${rupees(i.order_value)}` : "—",
+              rupees(i.fee),
+              i.carried_in ? rupees(i.carried_in) : "—",
+              <b key="a">{rupees(i.amount)}</b>,
+              <span
+                key="s"
+                className={`pill ${
+                  i.status === "paid"
+                    ? "bg-mint text-brand-dark"
+                    : late
+                      ? "bg-[#fef2f2] text-danger"
+                      : i.status === "open"
+                        ? "bg-warn-bg text-warn"
+                        : "bg-slate-100 text-muted"
+                }`}
+              >
+                {late ? "overdue" : i.status === "carried" ? "rolled over" : i.status}
+              </span>,
+              i.status === "paid" ? `paid ${fmtWhen(i.paid_at)}` : i.due_at ? `due ${fmtWhen(i.due_at)}` : "—",
+              i.status === "open" ? (
+                <form key="f" action={settleInvoice} className="flex gap-1.5">
+                  <input type="hidden" name="invoice_id" value={i.id} />
+                  <button name="action" value="paid" className="btn-dark h-8 px-2.5 text-xs">
+                    Mark paid
+                  </button>
+                  <button name="action" value="waive" className="btn-ghost h-8 px-2.5 text-xs">
+                    Waive
+                  </button>
+                  {i.razorpay_link_url ? (
+                    <a href={i.razorpay_link_url} target="_blank" rel="noreferrer" className="btn-ghost h-8 px-2.5 text-xs">
+                      Link
+                    </a>
+                  ) : (
+                    <button name="action" value="link" className="btn-ghost h-8 px-2.5 text-xs">
+                      Make link
+                    </button>
+                  )}
+                </form>
+              ) : (
+                ""
+              ),
+            ];
+          })}
+          empty="No bills yet."
+        />
+      </section>
+
+      <section className="card overflow-hidden">
+        <h2 className="p-4 font-semibold text-sm">Orders · {rangeLabel}</h2>
+        <Table
+          head={["When", "Customer", "Phone", "What", "Amount", "Xero fee", "Paid by", "Status"]}
+          rows={data.orders.slice(0, 200).map((o) => [
+            fmtWhen(o.submitted_at),
+            o.customer_name ?? "—",
+            o.customer_phone ?? "—",
+            `${o.files ? `${o.files} file${o.files > 1 ? "s" : ""} · ${o.pages}p` : ""}${o.files && o.services ? " + " : ""}${
+              o.services ? `${o.services} service${o.services > 1 ? "s" : ""}` : ""
+            }`,
+            rupees(o.total),
+            o.commission ? rupees(o.commission) : "—",
+            `${o.payment_method === "counter" ? "Cash" : o.payment_method === "online" ? "Online" : "UPI"}${
+              o.payment_status === "paid" ? "" : o.payment_status === "refunded" ? " · refunded" : " · unpaid"
+            }`,
+            <StatusPill key="s" status={o.status} />,
+          ])}
+          empty="No orders in this period."
+        />
+      </section>
+
+      <section className="card p-4 grid sm:grid-cols-2 gap-4 text-sm">
+        <div>
+          <h2 className="font-semibold">Shop settings</h2>
+          <ul className="mt-2 space-y-1 text-ink-2">
+            <li>Order link: /s/{shop.slug}</li>
+            <li>UPI ID: {shop.upi_id ?? "—"}</li>
+            <li>Cash at counter: {shop.accepts_counter ? "yes" : "no"}</li>
+            <li>Orders from home: {shop.accepts_remote ? "yes" : "no"}</li>
+          </ul>
+        </div>
+        <div>
+          <h2 className="font-semibold">Razorpay Route account</h2>
+          <p className="text-muted mt-1">Only needed if Route is enabled later.</p>
+          <form action={linkAccount} className="mt-2 flex gap-2">
+            <input type="hidden" name="shop_id" value={shop.id} />
+            <input name="account" defaultValue={shop.razorpay_account_id ?? ""} placeholder="acc_XXXXXXXXXXXX" className="input h-9 text-sm font-mono" />
+            <button className="btn-ghost h-9 text-sm">Save</button>
+          </form>
+        </div>
+      </section>
+    </div>
+  );
+}

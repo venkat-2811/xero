@@ -22,4 +22,4 @@ export async function middleware(request: NextRequest) {
   return response;
 }
 
-export const config = { matcher: ["/owner/:path*", "/admin"] };
+export const config = { matcher: ["/owner/:path*", "/admin/:path*"] };

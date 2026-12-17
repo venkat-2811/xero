@@ -1,207 +1,209 @@
-import { notFound } from "next/navigation";
-import { revalidatePath } from "next/cache";
-import { supabaseServer } from "@/lib/supabase/server";
-import { supabaseAdmin } from "@/lib/supabase/admin";
-import { Logo } from "@/components/Logo";
+import Link from "next/link";
+import { AlertTriangle, ArrowRight, MapPinOff, Moon, UserX } from "lucide-react";
+import { RangeTabs } from "@/components/admin/AdminNav";
+import { Kpi, Row, StatusPill, Table } from "@/components/admin/ui";
+import { AdminMap } from "@/components/admin/AdminMap";
+import { computeTotals, dailySeries, fmtWhen, loadAdminData, loadLeads, parseRange, rangeStart, RANGES } from "@/lib/admin-data";
 import { rupees } from "@/lib/pricing";
-import { istToday } from "@/lib/data";
-import { payoutMode, razorpayConfigured } from "@/lib/razorpay";
-import { payShopForOrder } from "@/lib/server-utils";
-import { generateBills, invoiceLabel, markInvoicePaid } from "@/lib/billing";
+import { addDays, invoiceLabel, istDate } from "@/lib/billing-shared";
 
-export const dynamic = "force-dynamic";
-export const metadata = { title: "Admin", robots: { index: false } };
+export default async function AdminOverview({ searchParams }: { searchParams: Promise<{ r?: string }> }) {
+  const r = parseRange((await searchParams).r);
+  const since = rangeStart(r);
+  const [data, all] = await Promise.all([loadAdminData({ since }), loadAdminData({ since: addDays(istDate(), -29) })]);
+  const t = computeTotals(data, since);
+  const leads = await loadLeads(new Set(data.shops.map((s) => s.owner_id)));
+  const series = dailySeries(all.orders, 30);
+  const maxDay = Math.max(1, ...series.map((d) => d.value));
+  const rangeLabel = RANGES.find((x) => x.key === r)!.label.toLowerCase();
 
-// Xero team only. Add your login email to ADMIN_EMAILS (comma-separated) in the environment.
-async function requireAdmin() {
-  const sb = await supabaseServer();
-  const { data } = await sb.auth.getUser();
-  const admins = (process.env.ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
-  if (!data.user?.email || !admins.includes(data.user.email.toLowerCase())) notFound();
-}
+  const sevenAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+  const quiet = t.stats.filter((s) => !s.lastOrderAt || s.lastOrderAt < sevenAgo);
+  const noLocation = data.shops.filter((s) => s.lat == null);
+  const overdueBills = data.invoices.filter((i) => i.status === "open" && i.due_at && new Date(i.due_at) < new Date());
+  const shopName = (id: string) => data.shops.find((s) => s.id === id)?.name ?? "—";
 
-async function linkAccount(formData: FormData) {
-  "use server";
-  await requireAdmin();
-  const shopId = String(formData.get("shop_id"));
-  const acc = String(formData.get("account") ?? "").trim();
-  if (acc && !/^acc_[A-Za-z0-9]{6,30}$/.test(acc)) return;
-  await supabaseAdmin().from("shops").update({ razorpay_account_id: acc || null }).eq("id", shopId);
-  revalidatePath("/admin");
-}
-
-async function runBilling() {
-  "use server";
-  await requireAdmin();
-  await generateBills();
-  revalidatePath("/admin");
-}
-
-async function settleInvoice(formData: FormData) {
-  "use server";
-  await requireAdmin();
-  const id = String(formData.get("invoice_id"));
-  if (formData.get("action") === "waive") {
-    await supabaseAdmin().from("invoices").update({ status: "waived", note: "Waived by Xero" }).eq("id", id).eq("status", "open");
-  } else {
-    await markInvoicePaid(id, null, "Paid directly to Xero (marked by admin)");
+  const areas = new Map<string, { shops: number; orders: number; value: number; pages: number }>();
+  for (const s of t.stats) {
+    const k = s.shop.area?.trim() || "No area";
+    const a = areas.get(k) ?? { shops: 0, orders: 0, value: 0, pages: 0 };
+    a.shops++;
+    a.orders += s.orders;
+    a.value += s.orderValue;
+    a.pages += s.pages;
+    areas.set(k, a);
   }
-  revalidatePath("/admin");
-}
-
-async function retryPayout(formData: FormData) {
-  "use server";
-  await requireAdmin();
-  await payShopForOrder(String(formData.get("order_id")));
-  revalidatePath("/admin");
-}
-
-export default async function AdminPage() {
-  await requireAdmin();
-  const db = supabaseAdmin();
-  const [{ data: shops }, { data: paid }, { data: failedPayouts }, { data: bills }] = await Promise.all([
-    db.from("shops").select("id,name,area,owner_name,phone,razorpay_account_id,created_at,is_open").order("created_at", { ascending: false }),
-    db
-      .from("orders")
-      .select("shop_id,total,commission,payment_method,paid_at")
-      .eq("payment_status", "paid")
-      .gte("paid_at", `${istToday()}T00:00:00+05:30`),
-    db
-      .from("orders")
-      .select("id,shop_id,customer_name,shop_amount,payout_status,completed_at")
-      .in("payout_status", ["failed", "reversed", "rejected"])
-      .order("completed_at", { ascending: false })
-      .limit(50),
-    db.from("invoices").select("*").in("status", ["open", "paid"]).order("created_at", { ascending: false }).limit(100),
-  ]);
-  const openBills = (bills ?? []).filter((b) => b.status === "open");
-  const owed = openBills.reduce((a, b) => a + Number(b.amount), 0);
-  const collected = (bills ?? []).filter((b) => b.status === "paid").reduce((a, b) => a + Number(b.amount), 0);
-  const shopName = (id: string) => shops?.find((s) => s.id === id)?.name ?? "—";
-  const gmv = (paid ?? []).reduce((a, o) => a + Number(o.total), 0);
-  const fee = (paid ?? []).reduce((a, o) => a + Number(o.commission), 0);
 
   return (
-    <main className="min-h-dvh bg-paper">
-      <header className="bg-white border-b border-line">
-        <div className="mx-auto max-w-5xl px-4 h-14 flex items-center justify-between">
-          <Logo size={26} tag="admin" />
-          <span className={`pill ${razorpayConfigured() ? "bg-mint text-brand-dark" : "bg-warn-bg text-warn"}`}>
-            {razorpayConfigured() ? `Razorpay connected · ${payoutMode()} mode` : "Razorpay not configured (pilot mode)"}
-          </span>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Overview</h1>
+          <p className="text-sm text-muted">Everything happening on Xero, {rangeLabel}.</p>
         </div>
-      </header>
-      <div className="mx-auto max-w-5xl px-4 py-6 space-y-5">
-        <div className="grid grid-cols-3 gap-3">
-          {[
-            ["Shops", String(shops?.length ?? 0)],
-            ["Paid today (all shops)", rupees(Math.round(gmv))],
-            ["Xero fee today", rupees(Math.round(fee * 100) / 100)],
-          ].map(([l, v]) => (
-            <div key={l} className="card p-4">
-              <p className="text-xs text-muted">{l}</p>
-              <p className="font-display text-2xl font-bold">{v}</p>
-            </div>
-          ))}
-        </div>
+        <RangeTabs current={r} base="/admin" />
+      </div>
 
-        <section className="card overflow-hidden">
-          <div className="p-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-semibold">Shop bills</h2>
-              <p className="text-sm text-muted">
-                Unpaid: <b className="text-ink">{rupees(owed)}</b> · Collected (recent): <b className="text-ink">{rupees(collected)}</b>
-              </p>
-            </div>
-            <form action={runBilling}>
-              <button className="btn-ghost h-9 text-sm">Run billing now</button>
-            </form>
+      {/* Money */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Kpi dark label="Collected by Xero" value={rupees(t.collected)} sub={`bills paid, ${rangeLabel}`} />
+        <Kpi label="Pending bills" value={rupees(t.pending)} sub={t.overdue ? `${rupees(t.overdue)} overdue` : "nothing overdue"} warn={t.overdue > 0} />
+        <Kpi label="Not billed yet" value={rupees(t.unbilled)} sub="5% fees since Monday" />
+        <Kpi label="Order value through Xero" value={rupees(t.orderValue)} sub={`printed orders, ${rangeLabel}`} />
+      </section>
+
+      {/* Activity */}
+      <section className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+        <Kpi label="Shops" value={String(t.shops)} sub={`${t.shopsNew} new · ${t.onMonthly} on ₹399`} />
+        <Kpi label="Open now" value={String(t.shopsOpen)} sub={t.shopsPaused ? `${t.shopsPaused} paused` : "none paused"} warn={t.shopsPaused > 0} />
+        <Kpi label="Orders" value={t.orders.toLocaleString("en-IN")} sub={`${t.printedOrders} printed · ${t.cancelled} cancelled`} />
+        <Kpi label="Pages printed" value={t.pages.toLocaleString("en-IN")} sub={rangeLabel} />
+        <Kpi label="In queues now" value={String(t.activeNow)} sub="waiting / printing / ready" />
+        <Kpi label="Walk-in vs home" value={`${t.walkin} / ${t.remote}`} sub="orders by source" />
+      </section>
+
+      <section className="grid lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-4">
+        <div className="card p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold text-sm">Order value per day · last 30 days</h2>
+            <span className="text-xs text-muted">{rupees(series.reduce((a, d) => a + d.value, 0))} total</span>
           </div>
-          {openBills.length === 0 ? (
-            <p className="p-4 text-sm text-muted">No unpaid bills.</p>
-          ) : (
-            <ul className="divide-y divide-line">
-              {openBills.map((b) => {
-                const late = b.due_at && new Date(b.due_at) < new Date();
-                return (
-                  <li key={b.id} className="p-4 flex flex-wrap items-center gap-3 text-sm">
-                    <span className="flex-1 min-w-[240px]">
-                      <b>{shopName(b.shop_id)}</b> · {invoiceLabel(b)} · <b>{rupees(b.amount)}</b>{" "}
-                      {late ? (
-                        <span className="pill bg-[#fef2f2] text-danger">Overdue · paused</span>
-                      ) : (
-                        <span className="pill bg-warn-bg text-warn">Due</span>
-                      )}
-                    </span>
-                    <form action={settleInvoice} className="flex gap-2">
-                      <input type="hidden" name="invoice_id" value={b.id} />
-                      <button name="action" value="paid" className="btn-dark h-9 text-sm">
-                        Mark paid
-                      </button>
-                      <button name="action" value="waive" className="btn-ghost h-9 text-sm">
-                        Waive
-                      </button>
-                    </form>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-
-        {!!failedPayouts?.length && (
-          <section className="card overflow-hidden border-danger/30">
-            <h2 className="p-4 border-b border-line font-semibold text-danger">Payouts to retry</h2>
-            <ul className="divide-y divide-line">
-              {failedPayouts.map((o) => (
-                <li key={o.id} className="p-4 flex items-center justify-between gap-3 text-sm">
-                  <span>
-                    {shopName(o.shop_id)} · {o.customer_name} · <b>{rupees(o.shop_amount)}</b> · {o.payout_status}
-                  </span>
-                  <form action={retryPayout}>
-                    <input type="hidden" name="order_id" value={o.id} />
-                    <button className="btn-dark h-9 text-sm">Retry</button>
-                  </form>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        <section className="card overflow-hidden">
-          <div className="p-4 border-b border-line">
-            <h1 className="font-semibold">Shops · payout accounts</h1>
-            <p className="text-sm text-muted">
-              Route mode: create a linked account for the shop in Razorpay Dashboard → Route → Accounts (their bank + PAN),
-              then paste its <code>acc_…</code> id here. Payouts mode doesn&apos;t need this — the shop&apos;s UPI ID is used.
-            </p>
-          </div>
-          <ul className="divide-y divide-line">
-            {(shops ?? []).map((s) => (
-              <li key={s.id} className="p-4 grid sm:grid-cols-[1fr_auto] gap-3 items-center">
-                <div>
-                  <p className="font-medium">
-                    {s.name} <span className="text-muted font-normal">· {s.area}</span>
-                  </p>
-                  <p className="text-sm text-muted">
-                    {s.owner_name} · {s.phone} · joined {new Date(s.created_at).toLocaleDateString("en-IN")}
-                  </p>
-                </div>
-                <form action={linkAccount} className="flex gap-2">
-                  <input type="hidden" name="shop_id" value={s.id} />
-                  <input
-                    name="account"
-                    defaultValue={s.razorpay_account_id ?? ""}
-                    placeholder="acc_XXXXXXXXXXXX"
-                    className="input h-10 w-52 text-sm font-mono"
-                  />
-                  <button className={s.razorpay_account_id ? "btn-ghost h-10" : "btn-dark h-10"}>Save</button>
-                </form>
-              </li>
+          <div className="mt-4 flex items-end gap-1 h-44">
+            {series.map((d) => (
+              <div key={d.day} className="flex-1 h-full flex flex-col justify-end items-center group min-w-0">
+                <span className="text-[10px] text-ink-2 opacity-0 group-hover:opacity-100 whitespace-nowrap">
+                  {rupees(Math.round(d.value))} · {d.orders}
+                </span>
+                <div
+                  className={`w-full rounded-t ${d.value ? "bg-brand" : "bg-line"}`}
+                  style={{ height: `${Math.max(2, (d.value / maxDay) * 100)}%` }}
+                  title={`${d.day}: ${d.orders} orders, ${rupees(Math.round(d.value))}, ${d.pages} pages`}
+                />
+              </div>
             ))}
+          </div>
+          <div className="mt-1 flex justify-between text-[10px] text-muted">
+            <span>{series[0].day.slice(5)}</span>
+            <span>{series[series.length - 1].day.slice(5)}</span>
+          </div>
+        </div>
+        <div className="card p-3">
+          <div className="flex items-center justify-between px-1 pb-2">
+            <h2 className="font-semibold text-sm">Shop locations</h2>
+            <span className="text-xs text-muted">{data.shops.length - noLocation.length} on map</span>
+          </div>
+          <AdminMap
+            height={230}
+            shops={t.stats
+              .filter((s) => s.shop.lat != null && s.shop.lng != null)
+              .map((s) => ({
+                id: s.shop.id,
+                name: s.shop.name,
+                area: s.shop.area,
+                lat: s.shop.lat!,
+                lng: s.shop.lng!,
+                status: s.status,
+                orders: s.orders,
+                value: s.orderValue,
+              }))}
+          />
+        </div>
+      </section>
+
+      {/* Needs attention */}
+      {(overdueBills.length > 0 || noLocation.length > 0 || quiet.length > 0 || leads.length > 0) && (
+        <section className="card p-4">
+          <h2 className="font-semibold text-sm">Needs attention</h2>
+          <ul className="mt-2 divide-y divide-line text-sm">
+            {overdueBills.map((b) => (
+              <Row key={b.id} icon={<AlertTriangle size={16} className="text-danger" />} href={`/admin/shops/${b.shop_id}`}>
+                <b>{shopName(b.shop_id)}</b> has an overdue bill of <b>{rupees(b.amount)}</b> ({invoiceLabel(b)}) · new orders paused
+              </Row>
+            ))}
+            {noLocation.map((s) => (
+              <Row key={s.id} icon={<MapPinOff size={16} className="text-warn" />} href={`/admin/shops/${s.id}`}>
+                <b>{s.name}</b> has no location, so customers can&apos;t find it nearby
+              </Row>
+            ))}
+            {quiet.slice(0, 8).map((s) => (
+              <Row key={s.shop.id} icon={<Moon size={16} className="text-muted" />} href={`/admin/shops/${s.shop.id}`}>
+                <b>{s.shop.name}</b> {s.lastOrderAt ? `has had no orders since ${fmtWhen(s.lastOrderAt)}` : "hasn't had an order yet"}{" "}
+                · call {s.shop.owner_name} ({s.shop.phone})
+              </Row>
+            ))}
+            {leads.length > 0 && (
+              <Row icon={<UserX size={16} className="text-muted" />} href="/admin/accounts">
+                <b>{leads.length}</b> account{leads.length > 1 ? "s" : ""} signed up without creating a shop (
+                {leads.filter((l) => !l.confirmed).length} never confirmed their email)
+              </Row>
+            )}
           </ul>
         </section>
-      </div>
-    </main>
+      )}
+
+      <section className="grid lg:grid-cols-2 gap-4">
+        {/* Top shops */}
+        <div className="card overflow-hidden">
+          <div className="p-4 flex items-center justify-between">
+            <h2 className="font-semibold text-sm">Top shops · {rangeLabel}</h2>
+            <Link href="/admin/shops" className="text-sm text-brand font-medium inline-flex items-center gap-1">
+              All shops <ArrowRight size={14} />
+            </Link>
+          </div>
+          <Table
+            head={["Shop", "Orders", "Pages", "Value", "Pending"]}
+            rows={[...t.stats]
+              .sort((a, b) => b.orderValue - a.orderValue)
+              .slice(0, 8)
+              .map((s) => [
+                <Link key="n" href={`/admin/shops/${s.shop.id}`} className="font-medium hover:underline">
+                  {s.shop.name}
+                  <span className="block text-xs text-muted font-normal">{s.shop.area}</span>
+                </Link>,
+                s.orders,
+                s.pages.toLocaleString("en-IN"),
+                rupees(s.orderValue),
+                s.pending ? <span className={s.overdue ? "text-danger font-semibold" : ""}>{rupees(s.pending)}</span> : "—",
+              ])}
+            empty="No shops yet."
+          />
+        </div>
+
+        {/* Areas */}
+        <div className="card overflow-hidden">
+          <h2 className="p-4 font-semibold text-sm">By area · {rangeLabel}</h2>
+          <Table
+            head={["Area", "Shops", "Orders", "Pages", "Value"]}
+            rows={[...areas.entries()]
+              .sort((a, b) => b[1].value - a[1].value)
+              .map(([k, a]) => [k, a.shops, a.orders, a.pages.toLocaleString("en-IN"), rupees(a.value)])}
+            empty="No shops yet."
+          />
+        </div>
+      </section>
+
+      {/* Recent orders */}
+      <section className="card overflow-hidden">
+        <h2 className="p-4 font-semibold text-sm">Latest orders across all shops</h2>
+        <Table
+          head={["When", "Shop", "Customer", "What", "Amount", "Paid by", "Status"]}
+          rows={data.orders.slice(0, 25).map((o) => [
+            fmtWhen(o.submitted_at),
+            <Link key="s" href={`/admin/shops/${o.shop_id}`} className="hover:underline">
+              {shopName(o.shop_id)}
+            </Link>,
+            o.customer_name ?? "—",
+            `${o.files ? `${o.files} file${o.files > 1 ? "s" : ""} · ${o.pages}p` : ""}${o.files && o.services ? " + " : ""}${
+              o.services ? `${o.services} service${o.services > 1 ? "s" : ""}` : ""
+            }`,
+            rupees(o.total),
+            o.payment_method === "counter" ? "Cash" : o.payment_method === "online" ? "Online" : "UPI",
+            <StatusPill key="st" status={o.status} />,
+          ])}
+          empty="No orders yet."
+        />
+      </section>
+    </div>
   );
 }
+

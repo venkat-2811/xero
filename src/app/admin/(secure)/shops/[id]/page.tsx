@@ -1,31 +1,23 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink, MapPin, Phone } from "lucide-react";
-import { AdminMap } from "@/components/admin/AdminMap";
-import { RangeTabs } from "@/components/admin/AdminNav";
 import { Kpi, StatusPill, Table } from "@/components/admin/ui";
-import { computeShopStats, dailySeries, fmtWhen, loadAdminData, parseRange, rangeStart, RANGES } from "@/lib/admin-data";
+import { computeShopStats, dailySeries, fmtWhen, loadAdminData } from "@/lib/admin-data";
 import { fmtDate, invoiceLabel, PLAN_NAME } from "@/lib/billing-shared";
 import { rupees } from "@/lib/pricing";
 import { directionsUrl } from "@/lib/geo";
-import { linkAccount, settleInvoice } from "../../actions";
+import { linkAccount, settleInvoice } from "@/app/admin/actions";
 
-export default async function AdminShop({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ id: string }>;
-  searchParams: Promise<{ r?: string }>;
-}) {
+export default async function AdminShop({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const r = parseRange((await searchParams).r);
-  const data = await loadAdminData({ since: rangeStart(r), shopId: id });
+  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  const data = await loadAdminData({ since: null, shopId: id });
   const s = computeShopStats(data)[0];
   if (!s) notFound();
   const shop = s.shop;
   const series = dailySeries(data.orders, 30);
-  const maxDay = Math.max(1, ...series.map((d) => d.value));
-  const rangeLabel = RANGES.find((x) => x.key === r)!.label.toLowerCase();
+  const maxDay = Math.max(1, ...series.map((d) => d.orders));
+  const rangeLabel = "all time";
   const cash = data.orders.filter((o) => o.payment_method === "counter" && o.billable_at);
   const online = data.orders.filter((o) => o.payment_method === "online" && o.billable_at);
 
@@ -72,11 +64,7 @@ export default async function AdminShop({
         </div>
       </div>
 
-      <div className="flex justify-end">
-        <RangeTabs current={r} base={`/admin/shops/${id}`} />
-      </div>
-
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Kpi dark label="Paid to Xero (all time)" value={rupees(s.paidToXero)} sub={`${rupees(s.billed)} billed in total`} />
         <Kpi label="Pending" value={rupees(s.pending)} sub={s.overdue ? `${rupees(s.overdue)} overdue` : "nothing overdue"} warn={s.overdue > 0} />
         <Kpi label="Fee this week (not billed)" value={rupees(s.unbilledFee)} sub={s.plan === "monthly" ? "on ₹399/month" : "billed next Monday"} />
@@ -87,36 +75,25 @@ export default async function AdminShop({
         <Kpi label="In queue now" value={String(s.activeNow)} sub={`last order ${fmtWhen(s.lastOrderAt)}`} />
       </section>
 
-      <section className="grid lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-4">
-        <div className="card p-4">
-          <h2 className="font-semibold text-sm">Order value per day</h2>
-          <div className="mt-4 flex items-end gap-1 h-40">
-            {series.map((d) => (
-              <div key={d.day} className="flex-1 h-full flex flex-col justify-end min-w-0">
-                <div
-                  className={`w-full rounded-t ${d.value ? "bg-brand" : "bg-line"}`}
-                  style={{ height: `${Math.max(2, (d.value / maxDay) * 100)}%` }}
-                  title={`${d.day}: ${d.orders} orders, ${rupees(Math.round(d.value))}, ${d.pages} pages`}
-                />
-              </div>
-            ))}
-          </div>
-          <p className="mt-1 text-[10px] text-muted">Last 30 days of the selected range</p>
-        </div>
-        <div className="card p-3">
-          {shop.lat != null && shop.lng != null ? (
-            <AdminMap
-              height={200}
-              shops={[{ id: shop.id, name: shop.name, area: shop.area, lat: shop.lat, lng: shop.lng, status: s.status, orders: s.orders, value: s.orderValue }]}
+      <section className="card p-4">
+        <h2 className="text-sm font-semibold text-ink-2">Orders per day · last 30 days</h2>
+        <div className="mt-4 flex items-end gap-[3px] h-28">
+          {series.map((d) => (
+            <div
+              key={d.day}
+              className={`flex-1 rounded-t ${d.orders ? "bg-brand/80" : "bg-line"}`}
+              style={{ height: `${Math.max(3, (d.orders / maxDay) * 100)}%` }}
+              title={`${d.day}: ${d.orders} orders · ${d.pages} pages · ${rupees(Math.round(d.value))}`}
             />
-          ) : (
-            <p className="p-6 text-sm text-warn">No location saved. Ask the owner to press “Use my location” in Shop settings while at the shop.</p>
-          )}
+          ))}
         </div>
+        {shop.lat == null && (
+          <p className="mt-3 text-sm text-warn">No location saved. Ask the owner to press “Use my location” in Shop settings while at the shop.</p>
+        )}
       </section>
 
       <section className="card overflow-hidden">
-        <h2 className="p-4 font-semibold text-sm">Bills</h2>
+        <h2 className="p-4 text-sm font-semibold text-ink-2">Bills</h2>
         <Table
           head={["Period", "Orders", "Fee", "Carried in", "Amount", "Status", "Due / paid", ""]}
           rows={data.invoices.map((i) => {
@@ -171,7 +148,7 @@ export default async function AdminShop({
       </section>
 
       <section className="card overflow-hidden">
-        <h2 className="p-4 font-semibold text-sm">Orders · {rangeLabel}</h2>
+        <h2 className="p-4 text-sm font-semibold text-ink-2">Orders · {rangeLabel}</h2>
         <Table
           head={["When", "Customer", "Phone", "What", "Amount", "Xero fee", "Paid by", "Status"]}
           rows={data.orders.slice(0, 200).map((o) => [

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { LayoutDashboard, Receipt, Store, Users } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { LayoutDashboard, LogOut, Receipt, Store, Users } from "lucide-react";
+import { supabaseBrowser } from "@/lib/supabase/browser";
 
 const NAV = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
@@ -11,49 +12,39 @@ const NAV = [
   { href: "/admin/accounts", label: "Sign-ups", icon: Users },
 ];
 
-export function AdminNav() {
+/** Left sidebar on desktop, a scrolling row on phones (same layout as the JobKaro admin). */
+export function AdminNav({ email }: { email: string }) {
   const path = usePathname();
+  const router = useRouter();
   return (
-    <nav className="flex gap-1 overflow-x-auto">
-      {NAV.map(({ href, label, icon: Icon }) => {
-        const on = href === "/admin" ? path === "/admin" : path.startsWith(href);
-        return (
-          <Link
-            key={href}
-            href={href}
-            className={`inline-flex items-center gap-2 h-9 px-3 rounded-lg text-sm font-medium whitespace-nowrap ${
-              on ? "bg-ink text-white" : "text-ink-2 hover:bg-paper"
-            }`}
-          >
-            <Icon size={16} /> {label}
-          </Link>
-        );
-      })}
-    </nav>
-  );
-}
-
-export function RangeTabs({ current, base }: { current: string; base: string }) {
-  const R = [
-    ["today", "Today"],
-    ["7d", "7 days"],
-    ["30d", "30 days"],
-    ["90d", "90 days"],
-    ["all", "All time"],
-  ];
-  return (
-    <div className="inline-flex rounded-xl bg-white border border-line p-1 overflow-x-auto max-w-full">
-      {R.map(([k, l]) => (
-        <Link
-          key={k}
-          href={`${base}?r=${k}`}
-          className={`h-8 px-3 grid place-items-center rounded-lg text-sm font-medium whitespace-nowrap ${
-            current === k ? "bg-ink text-white" : "text-ink-2"
-          }`}
+    <aside className="lg:sticky lg:top-6 lg:self-start">
+      <p className="hidden lg:block text-xs font-semibold uppercase tracking-wide text-muted px-3 mb-2">Admin</p>
+      <nav className="flex lg:flex-col gap-1 overflow-x-auto">
+        {NAV.map(({ href, label, icon: Icon }) => {
+          const on = href === "/admin" ? path === "/admin" : path.startsWith(href);
+          return (
+            <Link
+              key={href}
+              href={href}
+              className={`inline-flex items-center gap-2 h-9 px-3 rounded-lg text-sm font-medium whitespace-nowrap ${
+                on ? "bg-ink text-white" : "text-ink-2 hover:bg-white"
+              }`}
+            >
+              <Icon size={16} /> {label}
+            </Link>
+          );
+        })}
+        <button
+          onClick={async () => {
+            await supabaseBrowser().auth.signOut();
+            router.replace("/owner/login");
+          }}
+          className="inline-flex items-center gap-2 h-9 px-3 rounded-lg text-sm font-medium text-muted hover:bg-white whitespace-nowrap lg:mt-4"
         >
-          {l}
-        </Link>
-      ))}
-    </div>
+          <LogOut size={16} /> Sign out
+        </button>
+      </nav>
+      <p className="hidden lg:block px-3 mt-3 text-xs text-muted break-all">{email}</p>
+    </aside>
   );
 }

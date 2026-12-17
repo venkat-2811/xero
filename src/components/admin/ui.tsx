@@ -1,6 +1,29 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
+/** Page header: title, one line under it, optional right side. */
+export function H({ title, sub, right }: { title: string; sub?: string; right?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 className="text-2xl sm:text-3xl font-bold">{title}</h1>
+        {sub && <p className="text-sm text-muted mt-1">{sub}</p>}
+      </div>
+      {right}
+    </div>
+  );
+}
+
+/** A titled group of number cards. */
+export function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <h2 className="text-sm font-semibold text-ink-2 mb-2">{title}</h2>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">{children}</div>
+    </section>
+  );
+}
+
 export function Kpi({ label, value, sub, dark, warn }: { label: string; value: string; sub?: string; dark?: boolean; warn?: boolean }) {
   return (
     <div className={`rounded-2xl p-4 ${dark ? "bg-ink text-white" : "card"}`}>

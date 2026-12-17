@@ -1,5 +1,5 @@
 import "server-only";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { supabaseServer } from "./supabase/server";
 import { supabaseAdmin } from "./supabase/admin";
 import { addDays, istDate, istStart, mondayOf, planOn, type PlanPeriod } from "./billing-shared";
@@ -8,34 +8,26 @@ import type { Plan } from "./config";
 
 /* ---------------- access ---------------- */
 
-export async function requireAdmin() {
+export function isAdminEmail(email: string | null | undefined) {
+  const admins = (process.env.ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  return !!email && admins.includes(email.toLowerCase());
+}
+
+/**
+ * Admin access needs all three: logged in, email listed in ADMIN_EMAILS, and a session verified with a
+ * 6-digit authenticator code (Supabase TOTP, "aal2"). Pass { mfa: false } only for the verify page itself.
+ */
+export async function requireAdmin(opts: { mfa?: boolean } = {}) {
   const sb = await supabaseServer();
   const { data } = await sb.auth.getUser();
-  const admins = (process.env.ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
-  if (!data.user?.email || !admins.includes(data.user.email.toLowerCase())) notFound();
-  return data.user.email;
+  if (!data.user) redirect("/owner/login");
+  if (!isAdminEmail(data.user.email)) notFound();
+  if (opts.mfa !== false) {
+    const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (aal?.currentLevel !== "aal2") redirect("/admin/verify");
+  }
+  return data.user.email!;
 }
-
-/* ---------------- ranges ---------------- */
-
-export type RangeKey = "today" | "7d" | "30d" | "90d" | "all";
-export const RANGES: { key: RangeKey; label: string }[] = [
-  { key: "today", label: "Today" },
-  { key: "7d", label: "7 days" },
-  { key: "30d", label: "30 days" },
-  { key: "90d", label: "90 days" },
-  { key: "all", label: "All time" },
-];
-export function rangeStart(r: RangeKey): string | null {
-  const today = istDate();
-  if (r === "today") return today;
-  if (r === "7d") return addDays(today, -6);
-  if (r === "30d") return addDays(today, -29);
-  if (r === "90d") return addDays(today, -89);
-  return null;
-}
-export const parseRange = (v: string | undefined): RangeKey =>
-  (["today", "7d", "30d", "90d", "all"] as RangeKey[]).includes(v as RangeKey) ? (v as RangeKey) : "30d";
 
 /* ---------------- raw data ---------------- */
 

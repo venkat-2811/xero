@@ -3,7 +3,7 @@ import { Kpi, Table } from "@/components/admin/ui";
 import { fmtWhen, loadAdminData } from "@/lib/admin-data";
 import { invoiceLabel } from "@/lib/billing-shared";
 import { rupees, round2 } from "@/lib/pricing";
-import { runBilling, settleInvoice } from "../actions";
+import { runBilling, settleInvoice } from "@/app/admin/actions";
 
 const FILTERS = [
   ["open", "To collect"],

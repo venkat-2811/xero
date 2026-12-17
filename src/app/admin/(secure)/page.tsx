@@ -1,0 +1,161 @@
+import Link from "next/link";
+import { AlertTriangle, ArrowRight, MapPinOff, Moon, UserX } from "lucide-react";
+import { H, Kpi, Row, Section, StatusPill, Table } from "@/components/admin/ui";
+import { computeShopStats, dailySeries, fmtWhen, loadAdminData, loadLeads } from "@/lib/admin-data";
+import { rupees, round2 } from "@/lib/pricing";
+import { invoiceLabel } from "@/lib/billing-shared";
+
+const DAY = 86400000;
+
+export default async function AdminOverview() {
+  const data = await loadAdminData({ since: null });
+  const stats = computeShopStats(data);
+  const leads = await loadLeads(new Set(data.shops.map((s) => s.owner_id)));
+  const now = Date.now();
+  const ago = (d: number) => new Date(now - d * DAY).toISOString();
+  const within = (iso: string | null, d: number) => !!iso && iso >= ago(d);
+
+  const printed = data.orders.filter((o) => o.billable_at && o.payment_status !== "refunded");
+  const count = (d: number) => data.orders.filter((o) => within(o.submitted_at, d)).length;
+  const pages = (d: number) => printed.filter((o) => within(o.billable_at, d)).reduce((a, o) => a + o.pages, 0);
+  const value = (d: number) => round2(printed.filter((o) => within(o.billable_at, d)).reduce((a, o) => a + o.total, 0));
+  const paid = (d: number | null) =>
+    round2(data.invoices.filter((i) => i.status === "paid" && (d == null || within(i.paid_at, d))).reduce((a, i) => a + i.amount, 0));
+  const open = data.invoices.filter((i) => i.status === "open");
+  const late = open.filter((i) => i.due_at && new Date(i.due_at).getTime() < now);
+  const sum = (xs: typeof open) => round2(xs.reduce((a, i) => a + i.amount, 0));
+  const unbilled = round2(stats.reduce((a, s) => a + s.unbilledFee, 0));
+
+  const series = dailySeries(data.orders, 30);
+  const max = Math.max(1, ...series.map((d) => d.orders));
+  const shopName = (id: string) => data.shops.find((s) => s.id === id)?.name ?? "—";
+  const quiet = stats.filter((s) => !s.lastOrderAt || s.lastOrderAt < ago(7));
+  const noLocation = data.shops.filter((s) => s.lat == null);
+
+  return (
+    <>
+      <H title="Overview" sub="Everything happening on Xero." />
+
+      <Section title="Shops">
+        <Kpi label="Total shops" value={String(data.shops.length)} sub={`${data.shops.filter((s) => within(s.created_at, 7)).length} joined this week`} />
+        <Kpi label="Open now" value={String(stats.filter((s) => s.status === "open").length)} />
+        <Kpi label="Paused (bill overdue)" value={String(stats.filter((s) => s.status === "paused").length)} warn={late.length > 0} />
+        <Kpi label="On ₹399/month" value={String(stats.filter((s) => s.plan === "monthly").length)} sub="the rest pay 5%" />
+      </Section>
+
+      <Section title="Orders & prints">
+        <Kpi label="Orders today" value={String(count(1))} sub={`${count(7)} in 7 days · ${count(30)} in 30 days`} />
+        <Kpi label="Pages printed" value={pages(30).toLocaleString("en-IN")} sub={`last 30 days · ${pages(1)} today`} />
+        <Kpi label="Order value" value={rupees(value(30))} sub={`last 30 days · ${rupees(value(1))} today`} />
+        <Kpi label="In queues right now" value={String(data.orders.filter((o) => ["queued", "printing", "ready"].includes(o.status)).length)} />
+      </Section>
+
+      <Section title="Money to Xero">
+        <Kpi dark label="Collected" value={rupees(paid(30))} sub={`last 30 days · ${rupees(paid(null))} all time`} />
+        <Kpi label="Pending bills" value={rupees(sum(open))} sub={`${open.length} bill${open.length === 1 ? "" : "s"}`} />
+        <Kpi label="Overdue" value={rupees(sum(late))} sub={late.length ? `${late.length} shop${late.length === 1 ? "" : "s"} paused` : "nothing overdue"} warn={late.length > 0} />
+        <Kpi label="Not billed yet" value={rupees(unbilled)} sub="5% fees since Monday" />
+      </Section>
+
+      <section className="card p-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-ink-2">Orders per day · last 30 days</h2>
+          <span className="text-xs text-muted">{series.reduce((a, d) => a + d.orders, 0)} orders</span>
+        </div>
+        <div className="mt-4 flex items-end gap-[3px] h-28">
+          {series.map((d) => (
+            <div
+              key={d.day}
+              className={`flex-1 rounded-t ${d.orders ? "bg-brand/80" : "bg-line"}`}
+              style={{ height: `${Math.max(3, (d.orders / max) * 100)}%` }}
+              title={`${d.day}: ${d.orders} orders · ${d.pages} pages · ${rupees(Math.round(d.value))}`}
+            />
+          ))}
+        </div>
+        <div className="mt-1 flex justify-between text-[10px] text-muted">
+          <span>{series[0].day.slice(5)}</span>
+          <span>today</span>
+        </div>
+      </section>
+
+      {(late.length > 0 || noLocation.length > 0 || quiet.length > 0 || leads.length > 0) && (
+        <section className="card p-4">
+          <h2 className="text-sm font-semibold text-ink-2">Needs attention</h2>
+          <ul className="mt-2 divide-y divide-line text-sm">
+            {late.map((b) => (
+              <Row key={b.id} icon={<AlertTriangle size={16} className="text-danger" />} href={`/admin/shops/${b.shop_id}`}>
+                <b>{shopName(b.shop_id)}</b> owes <b>{rupees(b.amount)}</b> ({invoiceLabel(b)}), overdue, so new orders are paused
+              </Row>
+            ))}
+            {noLocation.map((s) => (
+              <Row key={s.id} icon={<MapPinOff size={16} className="text-warn" />} href={`/admin/shops/${s.id}`}>
+                <b>{s.name}</b> has no location saved, so it won&apos;t show in &quot;shops near me&quot;
+              </Row>
+            ))}
+            {quiet.slice(0, 8).map((s) => (
+              <Row key={s.shop.id} icon={<Moon size={16} className="text-muted" />} href={`/admin/shops/${s.shop.id}`}>
+                <b>{s.shop.name}</b> {s.lastOrderAt ? `has had no orders since ${fmtWhen(s.lastOrderAt)}` : "hasn't had an order yet"} · call{" "}
+                {s.shop.owner_name} ({s.shop.phone})
+              </Row>
+            ))}
+            {leads.length > 0 && (
+              <Row icon={<UserX size={16} className="text-muted" />} href="/admin/accounts">
+                <b>{leads.length}</b> sign-up{leads.length > 1 ? "s" : ""} without a shop
+              </Row>
+            )}
+          </ul>
+        </section>
+      )}
+
+      <section>
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-sm font-semibold text-ink-2">Shops</h2>
+          <Link href="/admin/shops" className="text-sm text-brand font-medium inline-flex items-center gap-1">
+            All shops <ArrowRight size={14} />
+          </Link>
+        </div>
+        <div className="card overflow-hidden">
+          <Table
+            head={["Shop", "Area", "Orders", "Pages", "Order value", "Paid to Xero", "Pending"]}
+            rows={[...stats]
+              .sort((a, b) => b.orderValue - a.orderValue)
+              .slice(0, 10)
+              .map((s) => [
+                <Link key="n" href={`/admin/shops/${s.shop.id}`} className="font-medium hover:underline">
+                  {s.shop.name}
+                </Link>,
+                s.shop.area || s.shop.city,
+                s.orders,
+                s.pages.toLocaleString("en-IN"),
+                rupees(s.orderValue),
+                rupees(s.paidToXero),
+                s.pending ? <span className={s.overdue ? "text-danger font-semibold" : ""}>{rupees(s.pending)}</span> : "—",
+              ])}
+            empty="No shops yet."
+          />
+        </div>
+      </section>
+
+      <section>
+        <h2 className="text-sm font-semibold text-ink-2 mb-2">Latest orders</h2>
+        <div className="card overflow-hidden">
+          <Table
+            head={["When", "Shop", "Customer", "Pages", "Amount", "Paid by", "Status"]}
+            rows={data.orders.slice(0, 15).map((o) => [
+              fmtWhen(o.submitted_at),
+              <Link key="s" href={`/admin/shops/${o.shop_id}`} className="hover:underline">
+                {shopName(o.shop_id)}
+              </Link>,
+              o.customer_name ?? "—",
+              o.pages || (o.services ? `${o.services} service` : "—"),
+              rupees(o.total),
+              o.payment_method === "counter" ? "Cash" : o.payment_method === "online" ? "Online" : "UPI",
+              <StatusPill key="st" status={o.status} />,
+            ])}
+            empty="No orders yet."
+          />
+        </div>
+      </section>
+    </>
+  );
+}

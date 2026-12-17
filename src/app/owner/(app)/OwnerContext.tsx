@@ -4,7 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
-import { IndianRupee, ListOrdered, Loader2, LogOut, QrCode, Settings, Tags } from "lucide-react";
+import { ExternalLink, IndianRupee, ListOrdered, Loader2, LogOut, QrCode, Receipt, Settings, Tags } from "lucide-react";
+import { rupees } from "@/lib/pricing";
 import { Logo } from "@/components/Logo";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import type { Shop } from "@/lib/types";
@@ -22,6 +23,7 @@ export function useShop() {
   return shop!;
 }
 
+const NAV_DESKTOP_EXTRA = [{ href: "/owner/billing", label: "Billing", icon: Receipt }];
 const NAV = [
   { href: "/owner", label: "Queue", icon: ListOrdered },
   { href: "/owner/earnings", label: "Earnings", icon: IndianRupee },
@@ -36,6 +38,7 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [shop, setShop] = useState<Shop | null>(null);
   const [ready, setReady] = useState(false);
+  const [bill, setBill] = useState<{ amount: number; due_at: string | null; razorpay_link_url: string | null } | null>(null);
 
   const reloadShop = useCallback(async () => {
     const sb = supabaseBrowser();
@@ -56,6 +59,29 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
       setReady(true);
     })();
   }, [router, reloadShop]);
+
+  // Unpaid Xero bill → banner on every owner page
+  useEffect(() => {
+    if (!shop) return;
+    const load = async () => {
+      const { data } = await supabaseBrowser()
+        .from("invoices")
+        .select("amount,due_at,razorpay_link_url")
+        .eq("shop_id", shop.id)
+        .eq("status", "open")
+        .order("due_at")
+        .limit(5);
+      if (!data?.length) return setBill(null);
+      setBill({
+        amount: data.reduce((a: number, i: { amount: number }) => a + Number(i.amount), 0),
+        due_at: data[0].due_at,
+        razorpay_link_url: data.length === 1 ? data[0].razorpay_link_url : null,
+      });
+    };
+    load();
+    const t = setInterval(load, 60000);
+    return () => clearInterval(t);
+  }, [shop]);
 
   useEffect(() => {
     if (!ready) return;
@@ -79,7 +105,7 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
             <Logo size={26} href="/owner" />
             {shop && (
               <nav className="hidden md:flex items-center gap-1 ml-4">
-                {NAV.map(({ href, label, icon: Icon }) => (
+                {[...NAV, ...NAV_DESKTOP_EXTRA].map(({ href, label, icon: Icon }) => (
                   <Link
                     key={href}
                     href={href}
@@ -108,6 +134,7 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </header>
+        {bill && path !== "/owner/billing" && <BillBanner bill={bill} />}
         <div className="pb-20 md:pb-0">{children}</div>
         {shop && (
           <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-line grid grid-cols-5 pb-[env(safe-area-inset-bottom)] no-print">
@@ -126,5 +153,40 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
         )}
       </div>
     </OwnerCtx.Provider>
+  );
+}
+
+function BillBanner({ bill }: { bill: { amount: number; due_at: string | null; razorpay_link_url: string | null } }) {
+  const late = !!bill.due_at && new Date(bill.due_at) < new Date();
+  const due = bill.due_at
+    ? new Date(new Date(bill.due_at).getTime() - 86400000).toLocaleDateString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      })
+    : "";
+  return (
+    <div className={`no-print ${late ? "bg-danger text-white" : "bg-warn-bg text-warn"}`}>
+      <div className="mx-auto max-w-6xl px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <Receipt size={16} />
+        <span className="flex-1 font-medium">
+          {late
+            ? `New Xero orders are paused. Pay your bill of ${rupees(bill.amount)} to resume.`
+            : `Your Xero bill of ${rupees(bill.amount)} is due by ${due}.`}
+        </span>
+        {bill.razorpay_link_url ? (
+          <a
+            href={bill.razorpay_link_url}
+            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg font-semibold ${late ? "bg-white text-danger" : "bg-warn text-white"}`}
+          >
+            Pay now <ExternalLink size={13} />
+          </a>
+        ) : null}
+        <Link href="/owner/billing" className="underline underline-offset-2">
+          View bill
+        </Link>
+      </div>
+    </div>
   );
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { newToken } from "@/lib/server-utils";
+import { isShopPaused } from "@/lib/billing";
 
 // Step 1 of placing an order: create a draft and hand back one private upload slot per file.
 export async function POST(req: Request) {
@@ -14,6 +15,9 @@ export async function POST(req: Request) {
   const db = supabaseAdmin();
   const { data: shop } = await db.from("shops").select("id,is_open").eq("slug", slug).maybeSingle();
   if (!shop) return NextResponse.json({ error: "Shop not found" }, { status: 404 });
+  if (await isShopPaused(shop.id)) {
+    return NextResponse.json({ error: "This shop isn't taking orders on Xero right now. Please ask at the counter." }, { status: 403 });
+  }
 
   const token = newToken();
   const { data: order, error } = await db

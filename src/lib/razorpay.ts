@@ -130,3 +130,34 @@ export function verifyWebhookSignature(rawBody: string, signature: string) {
     safeEqual(createHmac("sha256", secret).update(rawBody).digest("hex"), signature)
   );
 }
+
+/* ---------- Payment Links (shop bills to Xero) ---------- */
+
+export function createPaymentLink(opts: {
+  amount: number;
+  referenceId: string;
+  description: string;
+  customerName: string;
+  customerPhone: string;
+  callbackUrl: string;
+}) {
+  const phone = opts.customerPhone.replace(/\D/g, "").slice(-10);
+  return call<{ id: string; short_url: string; status: string }>("POST", "/payment_links", {
+    amount: paise(opts.amount),
+    currency: "INR",
+    accept_partial: false,
+    reference_id: opts.referenceId,
+    description: opts.description.slice(0, 2048),
+    customer: { name: opts.customerName || "Shop owner", ...(phone.length === 10 ? { contact: `+91${phone}` } : {}) },
+    notify: { sms: phone.length === 10, email: false },
+    reminder_enable: true,
+    callback_url: opts.callbackUrl,
+    callback_method: "get",
+    expire_by: Math.floor(Date.now() / 1000) + 30 * 24 * 3600,
+    notes: { xero_invoice: opts.referenceId },
+  });
+}
+
+export function fetchPaymentLink(id: string) {
+  return call<{ id: string; status: string; payments?: { payment_id: string }[] | null }>("GET", `/payment_links/${id}`);
+}

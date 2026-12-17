@@ -21,7 +21,13 @@ A Fndora product · Made in Hyderabad.
 
 **Privacy**: Files are stored privately and deleted when the order is handed over or cancelled. A daily cleanup deletes anything older than 24 hours.
 
-**Payments**: Xero keeps 5% of every order (`COMMISSION_PCT` in `src/lib/config.ts`). There are three modes, set by environment variables:
+**Shop billing (how Xero earns)**: each shop picks a plan at signup and can switch from the 1st of any month:
+- **5% per order**: counted on orders the shop prints (or hands over, for services) through Xero, including cash orders. Billed every Monday for the week before. Bills under ₹100 roll into the next week.
+- **₹399 per month**: billed on the 1st for the month before, prorated in the first month.
+
+Bills are sent as Razorpay Payment Links on Xero's own account, which needs the `payment_link.paid` webhook. The shop sees the bill on every page with a Pay button. If it isn't paid within 3 days, **new** orders pause until it's paid; orders already in the queue are never affected. In `/admin` you can mark a bill paid by hand or waive it. The fee can't be dodged: the database records when an order is printed and never clears it, and owners can't change amounts or mark payments refunded.
+
+**Customer payments**: Xero keeps 5% of every order (`COMMISSION_PCT` in `src/lib/config.ts`). There are three modes, set by environment variables:
 
 | Mode | How the money moves | Needs |
 |---|---|---|
@@ -33,7 +39,7 @@ Online orders join the queue only after payment. Unpaid ones expire after 2 hour
 
 ## Setup (about 10 minutes)
 
-1. **Supabase**: create a project (region: Mumbai). Open **SQL Editor**, paste the whole of `supabase/schema.sql`, and click **Run**.
+1. **Supabase**: create a project (region: Mumbai). Open **SQL Editor**, run each file in `supabase/migrations/` in order (`001_initial.sql`, then `002_billing.sql`).
 2. In Supabase → **Authentication → URL Configuration**, set Site URL to your site (e.g. `http://localhost:3000` while testing) and add `http://localhost:3000/owner/auth/callback` to Redirect URLs.
 3. Copy `.env.example` to `.env.local` and fill in the values from Supabase → **Project Settings → API Keys**. Never commit `.env.local`.
 4. Run:

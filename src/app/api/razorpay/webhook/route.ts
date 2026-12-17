@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { markOnlinePaid, normalisePayoutStatus } from "@/lib/server-utils";
+import { markInvoicePaid } from "@/lib/billing";
 import { verifyWebhookSignature } from "@/lib/razorpay";
 
 // Backup for when the customer's browser closes before confirming payment.
-// Razorpay Dashboard → Webhooks → URL: https://<your-site>/api/razorpay/webhook, events: order.paid
+// Razorpay Dashboard → Webhooks → URL: https://<your-site>/api/razorpay/webhook, events: payment_link.paid, order.paid
 // (payouts mode) RazorpayX Dashboard → Webhooks → same URL, events: payout.processed, payout.reversed, payout.failed
 export async function POST(req: Request) {
   const raw = await req.text();
@@ -23,6 +24,12 @@ export async function POST(req: Request) {
         .maybeSingle();
       if (order) await markOnlinePaid(order.id, payment.id);
     }
+  }
+  if (evt.event === "payment_link.paid") {
+    // A shop paid its Xero bill
+    const link = evt.payload?.payment_link?.entity;
+    const paymentId = evt.payload?.payment?.entity?.id ?? null;
+    if (link?.reference_id) await markInvoicePaid(link.reference_id, paymentId);
   }
   if (typeof evt.event === "string" && evt.event.startsWith("payout.")) {
     // RazorpayX: payout.processed / payout.reversed / payout.failed / payout.rejected ...

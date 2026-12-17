@@ -39,10 +39,18 @@ export default function SettingsPage() {
               ? status?.mode === "payouts"
                 ? `Customers pay online. When you press “Handed over”, ${100 - COMMISSION_PCT}% is sent to your UPI ID (${shop.upi_id}) instantly; Xero keeps ${COMMISSION_PCT}%.`
                 : `Customers pay online. ${100 - COMMISSION_PCT}% of every payment goes straight to your bank account; Xero keeps ${COMMISSION_PCT}%.`
-              : `Online payments are coming soon. Until then customers inside your shop pay cash at the counter, and Xero's ${COMMISSION_PCT}% fee is shown in Earnings to settle monthly.`}
+              : "Online payments are coming soon. Until then customers inside your shop pay cash at the counter. Your Xero plan and bills are under Billing."}
           </p>
         </div>
       </section>
+
+      <a href="/owner/billing" className="mt-3 card p-4 flex items-center justify-between text-sm hover:border-ink/20">
+        <span>
+          <b>Xero plan &amp; bills</b>
+          <span className="block text-muted">5% per order or ₹399/month · see and pay your bills</span>
+        </span>
+        <span className="text-brand font-semibold">Open →</span>
+      </a>
 
       <div className="mt-5">
         <ShopForm initial={shop} userId={user.id} submitLabel="Save changes" onSaved={setShop} />

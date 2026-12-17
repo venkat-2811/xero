@@ -49,6 +49,10 @@ export async function GET(req: Request) {
       : Promise.resolve({ data: [] as { id: string; razorpay_account_id: string | null; upi_id: string | null }[] }),
   ]);
   const online = new Set((pay.data ?? []).filter((p) => onlineAvailable(p)).map((p) => p.id));
+  const { data: overdue } = ids.length
+    ? await db.from("invoices").select("shop_id").in("shop_id", ids).eq("status", "open").lt("due_at", new Date().toISOString())
+    : { data: [] as { shop_id: string }[] };
+  const paused = new Set((overdue ?? []).map((o) => o.shop_id));
   const priceMap: Record<string, { bw?: number; color?: number }> = {};
   for (const p of prices.data ?? []) {
     priceMap[p.shop_id] ??= {};
@@ -66,7 +70,8 @@ export async function GET(req: Request) {
       lat: s.lat,
       lng: s.lng,
       is_open: s.is_open,
-      accepts_remote: s.accepts_remote && online.has(s.id),
+      accepts_remote: s.accepts_remote && online.has(s.id) && !paused.has(s.id),
+      paused: paused.has(s.id),
       hours: s.hours,
       distance_km: s.distance_km,
       prices: priceMap[s.id] ?? {},

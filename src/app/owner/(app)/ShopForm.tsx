@@ -4,6 +4,8 @@ import { useState } from "react";
 import { CheckCircle2, Loader2, LocateFixed } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import type { Shop } from "@/lib/types";
+import { COMMISSION_PCT, MONTHLY_PLAN_PRICE, PLAN_BREAK_EVEN, type Plan } from "@/lib/config";
+import { rupees } from "@/lib/pricing";
 
 type Form = {
   name: string;
@@ -53,6 +55,7 @@ export function ShopForm({
     accepts_remote: initial?.accepts_remote ?? true,
     accepts_counter: initial?.accepts_counter ?? true,
   });
+  const [plan, setPlan] = useState<Plan>("commission");
   const [locating, setLocating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -110,7 +113,12 @@ export function ShopForm({
       const base = slugify(`${f.name} ${f.area}`);
       res = await sb
         .from("shops")
-        .insert({ ...payload, owner_id: userId, slug: `${base}-${Math.random().toString(36).slice(2, 6)}` })
+        .insert({
+          ...payload,
+          owner_id: userId,
+          initial_plan: plan,
+          slug: `${base}-${Math.random().toString(36).slice(2, 6)}`,
+        })
         .select("*")
         .single();
     }
@@ -161,6 +169,31 @@ export function ShopForm({
         <Toggle on={f.accepts_counter} onChange={(v) => set("accepts_counter", v)} title="Accept cash at the shop" sub="Only for customers inside the shop. You print after they pay." />
         <Toggle on={f.accepts_remote} onChange={(v) => set("accepts_remote", v)} title="Accept orders from home" sub="Customers send prints and pay online before coming (once online payments are on)" />
       </div>
+
+      {!initial && (
+        <div className="card p-5 space-y-3">
+          <h2 className="font-semibold">Choose your Xero plan</h2>
+          <p className="text-sm text-muted -mt-1">Your customers always pay you directly. You can switch plans later.</p>
+          <div className="grid sm:grid-cols-2 gap-2">
+            {(
+              [
+                ["commission", `${COMMISSION_PCT}% of each order`, `Pay only when you print · billed weekly · best under ${rupees(PLAN_BREAK_EVEN)}/month`],
+                ["monthly", `${rupees(MONTHLY_PLAN_PRICE)} per month`, `Fixed price, unlimited orders · best over ${rupees(PLAN_BREAK_EVEN)}/month`],
+              ] as [Plan, string, string][]
+            ).map(([k, t, d]) => (
+              <button
+                type="button"
+                key={k}
+                onClick={() => setPlan(k)}
+                className={`rounded-xl border p-3 text-left transition ${plan === k ? "border-brand bg-mint-2 ring-4 ring-mint" : "border-line bg-white"}`}
+              >
+                <span className="block font-semibold">{t}</span>
+                <span className="block text-xs text-muted mt-0.5">{d}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {err && <p className="text-sm text-danger">{err}</p>}
       <button className="btn-primary btn-lg w-full sm:w-auto" disabled={busy}>

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CreditCard, Download, FileText, Loader2, Search, Store, Wallet } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { rupees, round2 } from "@/lib/pricing";
-import { COMMISSION_PCT } from "@/lib/config";
 import type { Order } from "@/lib/types";
 import { useShop } from "../OwnerContext";
 
@@ -251,14 +250,23 @@ export default function EarningsPage() {
             <div className="rounded-2xl bg-ink text-white p-4 col-span-2 lg:col-span-1">
               <p className="text-sm text-slate-300">You earn</p>
               <p className="font-display text-4xl font-bold mt-1">{rupees(Math.round(stats.youGet * 100) / 100)}</p>
-              <p className="text-xs text-slate-400 mt-1">after Xero&apos;s {COMMISSION_PCT}% fee</p>
+              <p className="text-xs text-slate-400 mt-1">
+                after Xero&apos;s fee ·{" "}
+                <a href="/owner/billing" className="underline">
+                  plan &amp; bills
+                </a>
+              </p>
             </div>
             <Stat label="Total collected" value={rupees(stats.collected)} sub={`${stats.orders} paid order${stats.orders === 1 ? "" : "s"}`} />
             <Stat label="Pages printed" value={stats.pages.toLocaleString("en-IN")} sub={stats.refunded ? `${stats.refunded} refunded` : "from paid orders"} />
             <Stat
               label="Xero fee"
               value={rupees(round2(stats.feeDeducted + stats.feeDue))}
-              sub={stats.feeDue > 0 ? `${rupees(stats.feeDue)} due (UPI/cash) · settle monthly` : "deducted automatically"}
+              sub={
+                stats.feeDue + stats.feeDeducted > 0
+                  ? "on the 5% plan · billed every Monday"
+                  : "₹0 here on the monthly plan"
+              }
             />
           </div>
 

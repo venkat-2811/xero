@@ -46,8 +46,8 @@ export default function Policies() {
             <li>You must only upload documents you have the right to print. Don&apos;t upload unlawful content.</li>
             <li>The price shown at checkout is the amount you pay. Xero charges no extra fee to customers.</li>
             <li>
-              Shops pay Xero a platform fee of {COMMISSION_PCT}% of each order. This is deducted from the shop&apos;s share and
-              does not change your price.
+              Shops pay Xero a platform fee (either {COMMISSION_PCT}% of each order or a fixed monthly fee). Shops pay this
+              separately; it never changes your price.
             </li>
             <li>Orders are printed in the order they are paid for. Waiting times are estimates.</li>
             <li>Shops can cancel an order they cannot fulfil; you are then refunded as described below.</li>

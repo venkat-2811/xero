@@ -46,5 +46,11 @@ export function round2(n: number) {
 
 export function rupees(n: number | string) {
   const v = typeof n === "string" ? parseFloat(n) : n;
-  return "₹" + (Number.isInteger(v) ? v.toString() : v.toFixed(2));
+  return (
+    "₹" +
+    v.toLocaleString("en-IN", {
+      minimumFractionDigits: Number.isInteger(v) ? 0 : 2,
+      maximumFractionDigits: 2,
+    })
+  );
 }

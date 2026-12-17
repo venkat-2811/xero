@@ -22,6 +22,7 @@ type ShopRow = {
   distance_km: number | null;
   prices: { bw?: number; color?: number };
   in_queue: number;
+  paused?: boolean;
 };
 
 type LocState = "asking" | "granted" | "denied" | "unsupported";
@@ -201,7 +202,9 @@ export default function ShopFinder() {
                   Order prints
                 </Link>
               ) : (
-                <span className="btn-ghost text-muted cursor-default text-sm">Scan the QR at the shop to order</span>
+                <span className="btn-ghost text-muted cursor-default text-sm">
+                  {s.paused ? "Not taking Xero orders now" : "Scan the QR at the shop to order"}
+                </span>
               )}
               {s.lat != null && s.lng != null && (
                 <a href={directionsUrl(s.lat, s.lng)} target="_blank" rel="noreferrer" className="btn-ghost">

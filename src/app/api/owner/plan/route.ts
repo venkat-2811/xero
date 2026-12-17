@@ -1,0 +1,34 @@
+import { NextResponse } from "next/server";
+import { supabaseServer } from "@/lib/supabase/server";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { firstOfNextMonth, getPlanPeriods, istDate, planOn } from "@/lib/billing";
+
+// Switch between 5% per order and ₹399/month.
+// New shops with no printed orders yet switch immediately; everyone else from the 1st of next month.
+export async function POST(req: Request) {
+  const { plan } = await req.json().catch(() => ({}));
+  if (plan !== "commission" && plan !== "monthly") return NextResponse.json({ error: "Unknown plan" }, { status: 400 });
+
+  const sb = await supabaseServer();
+  const { data: shop } = await sb.from("shops").select("id").maybeSingle(); // RLS: the owner's own shop
+  if (!shop) return NextResponse.json({ error: "Shop not found" }, { status: 404 });
+
+  const db = supabaseAdmin();
+  const today = istDate();
+  const periods = await getPlanPeriods(shop.id);
+  const current = planOn(periods, today);
+
+  // forget any switch that was waiting for next month
+  await db.from("plan_periods").delete().eq("shop_id", shop.id).gt("starts_on", today);
+  if (plan === current) return NextResponse.json({ ok: true, plan, startsOn: null });
+
+  const { count } = await db
+    .from("orders")
+    .select("id", { count: "exact", head: true })
+    .eq("shop_id", shop.id)
+    .not("billable_at", "is", null);
+  const startsOn = count ? firstOfNextMonth(today) : today;
+
+  await db.from("plan_periods").upsert({ shop_id: shop.id, plan, starts_on: startsOn }, { onConflict: "shop_id,starts_on" });
+  return NextResponse.json({ ok: true, plan, startsOn });
+}

@@ -5,6 +5,7 @@ import { loadOrderForCustomer, paymentMethodsFor } from "@/lib/server-utils";
 import { createOrder, payoutMode, razorpayKeyId } from "@/lib/razorpay";
 import { findPrintService, parsePageRange, round2 } from "@/lib/pricing";
 import { COMMISSION_PCT, type PaymentMethod } from "@/lib/config";
+import { getPlanPeriods, istDate, isShopPaused, planOn } from "@/lib/billing";
 import type { Service } from "@/lib/types";
 
 export const maxDuration = 60;
@@ -34,6 +35,7 @@ export async function POST(req: Request) {
   const { data: svcRows } = await db.from("services").select("*").eq("shop_id", order.shop_id).eq("is_active", true);
   const services = ((svcRows ?? []) as Service[]).map((s) => ({ ...s, price: Number(s.price) }));
   if (!shop) return bad("Shop not found", 404);
+  if (await isShopPaused(shop.id)) return bad("This shop isn't taking orders on Xero right now. Please ask at the counter.", 403);
 
   const source: "walkin" | "remote" = b.source === "walkin" ? "walkin" : "remote";
   if (source === "remote" && !shop.accepts_remote) return bad("This shop only takes orders inside the shop.");
@@ -122,8 +124,9 @@ export async function POST(req: Request) {
 
   const total = round2(items.reduce((a, i) => a + Number(i.amount), 0));
   if (payment === "online" && total < 1) return bad("Online payment needs a total of at least ₹1.");
-  // Xero's share. Online: deducted automatically. Counter / direct UPI: shown to the shop as fee due.
-  const commission = round2((total * COMMISSION_PCT) / 100);
+  // Xero's share. Online: deducted automatically. Cash orders: billed weekly on the 5% plan, nothing on ₹399/month.
+  const plan = planOn(await getPlanPeriods(shop.id), istDate());
+  const commission = payment === "online" || plan !== "monthly" ? round2((total * COMMISSION_PCT) / 100) : 0;
   const shopAmount = round2(total - commission);
 
   const { error: itemErr } = await db.from("order_items").insert(items);

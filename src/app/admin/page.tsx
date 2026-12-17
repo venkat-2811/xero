@@ -7,6 +7,7 @@ import { rupees } from "@/lib/pricing";
 import { istToday } from "@/lib/data";
 import { payoutMode, razorpayConfigured } from "@/lib/razorpay";
 import { payShopForOrder } from "@/lib/server-utils";
+import { generateBills, invoiceLabel, markInvoicePaid } from "@/lib/billing";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Admin", robots: { index: false } };
@@ -29,6 +30,25 @@ async function linkAccount(formData: FormData) {
   revalidatePath("/admin");
 }
 
+async function runBilling() {
+  "use server";
+  await requireAdmin();
+  await generateBills();
+  revalidatePath("/admin");
+}
+
+async function settleInvoice(formData: FormData) {
+  "use server";
+  await requireAdmin();
+  const id = String(formData.get("invoice_id"));
+  if (formData.get("action") === "waive") {
+    await supabaseAdmin().from("invoices").update({ status: "waived", note: "Waived by Xero" }).eq("id", id).eq("status", "open");
+  } else {
+    await markInvoicePaid(id, null, "Paid directly to Xero (marked by admin)");
+  }
+  revalidatePath("/admin");
+}
+
 async function retryPayout(formData: FormData) {
   "use server";
   await requireAdmin();
@@ -39,7 +59,7 @@ async function retryPayout(formData: FormData) {
 export default async function AdminPage() {
   await requireAdmin();
   const db = supabaseAdmin();
-  const [{ data: shops }, { data: paid }, { data: failedPayouts }] = await Promise.all([
+  const [{ data: shops }, { data: paid }, { data: failedPayouts }, { data: bills }] = await Promise.all([
     db.from("shops").select("id,name,area,owner_name,phone,razorpay_account_id,created_at,is_open").order("created_at", { ascending: false }),
     db
       .from("orders")
@@ -52,7 +72,11 @@ export default async function AdminPage() {
       .in("payout_status", ["failed", "reversed", "rejected"])
       .order("completed_at", { ascending: false })
       .limit(50),
+    db.from("invoices").select("*").in("status", ["open", "paid"]).order("created_at", { ascending: false }).limit(100),
   ]);
+  const openBills = (bills ?? []).filter((b) => b.status === "open");
+  const owed = openBills.reduce((a, b) => a + Number(b.amount), 0);
+  const collected = (bills ?? []).filter((b) => b.status === "paid").reduce((a, b) => a + Number(b.amount), 0);
   const shopName = (id: string) => shops?.find((s) => s.id === id)?.name ?? "—";
   const gmv = (paid ?? []).reduce((a, o) => a + Number(o.total), 0);
   const fee = (paid ?? []).reduce((a, o) => a + Number(o.commission), 0);
@@ -80,6 +104,50 @@ export default async function AdminPage() {
             </div>
           ))}
         </div>
+
+        <section className="card overflow-hidden">
+          <div className="p-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-semibold">Shop bills</h2>
+              <p className="text-sm text-muted">
+                Unpaid: <b className="text-ink">{rupees(owed)}</b> · Collected (recent): <b className="text-ink">{rupees(collected)}</b>
+              </p>
+            </div>
+            <form action={runBilling}>
+              <button className="btn-ghost h-9 text-sm">Run billing now</button>
+            </form>
+          </div>
+          {openBills.length === 0 ? (
+            <p className="p-4 text-sm text-muted">No unpaid bills.</p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {openBills.map((b) => {
+                const late = b.due_at && new Date(b.due_at) < new Date();
+                return (
+                  <li key={b.id} className="p-4 flex flex-wrap items-center gap-3 text-sm">
+                    <span className="flex-1 min-w-[240px]">
+                      <b>{shopName(b.shop_id)}</b> · {invoiceLabel(b)} · <b>{rupees(b.amount)}</b>{" "}
+                      {late ? (
+                        <span className="pill bg-[#fef2f2] text-danger">Overdue · paused</span>
+                      ) : (
+                        <span className="pill bg-warn-bg text-warn">Due</span>
+                      )}
+                    </span>
+                    <form action={settleInvoice} className="flex gap-2">
+                      <input type="hidden" name="invoice_id" value={b.id} />
+                      <button name="action" value="paid" className="btn-dark h-9 text-sm">
+                        Mark paid
+                      </button>
+                      <button name="action" value="waive" className="btn-ghost h-9 text-sm">
+                        Waive
+                      </button>
+                    </form>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
 
         {!!failedPayouts?.length && (
           <section className="card overflow-hidden border-danger/30">

@@ -23,7 +23,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <div className="mt-8 grid grid-cols-3 gap-3 max-w-md">
             {[
               ["₹0", "to join"],
-              ["95%", "paid to you"],
+              ["5% / ₹399", "your choice"],
               ["0", "files kept"],
             ].map(([a, b]) => (
               <div key={b} className="rounded-2xl bg-white/5 border border-white/10 p-4">

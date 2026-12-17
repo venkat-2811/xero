@@ -58,7 +58,9 @@ export default function OrderBuilder({
   inQueue,
   walkin,
   paymentMethods,
+  paused = false,
 }: {
+  paused?: boolean;
   shop: PublicShop;
   services: Service[];
   inQueue: number;
@@ -83,6 +85,7 @@ export default function OrderBuilder({
   const cashOk = walkin && paymentMethods.includes("counter");
   // From home you can only order once online payment is live; cash is for people inside the shop.
   const remoteBlocked = !walkin && (!shop.accepts_remote || !onlineReady);
+  const blocked = paused || remoteBlocked;
 
   const defaultSettings = useCallback(
     (kind: SourceKind): PrintSettings => ({
@@ -225,7 +228,10 @@ export default function OrderBuilder({
       </header>
 
       <div className="mx-auto max-w-2xl px-4 -mt-3 space-y-4">
-        {remoteBlocked && (
+        {paused && (
+          <Banner tone="warn">This shop isn&apos;t taking orders on Xero right now. Please ask at the counter.</Banner>
+        )}
+        {!paused && remoteBlocked && (
           <Banner tone="warn">
             {shop.accepts_remote
               ? "Ordering from home is coming soon (online payment). For now, visit the shop and scan the Xero QR on the counter to order and pay cash."
@@ -454,7 +460,7 @@ export default function OrderBuilder({
             </div>
             <button
               className="btn-primary btn-lg"
-              disabled={invalid || !!busy || remoteBlocked || (!onlineReady && !cashOk)}
+              disabled={invalid || !!busy || blocked || (!onlineReady && !cashOk)}
               onClick={() => setSheet("checkout")}
             >
               Continue <ChevronRight size={18} />

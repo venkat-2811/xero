@@ -19,3 +19,15 @@ export const BUSINESS = {
   phone: process.env.NEXT_PUBLIC_SUPPORT_PHONE ?? "",
   address: process.env.NEXT_PUBLIC_BUSINESS_ADDRESS ?? "Hyderabad, Telangana, India",
 };
+
+/* ---------------- Shop billing (what shops pay Xero) ---------------- */
+
+/** "commission": COMMISSION_PCT of each order, billed weekly. "monthly": flat fee per month. */
+export type Plan = "commission" | "monthly";
+export const MONTHLY_PLAN_PRICE = 399;
+/** Bills smaller than this are carried into the next bill instead of being charged. */
+export const MIN_BILL_AMOUNT = 100;
+/** Days a shop has to pay a bill before new orders are paused. */
+export const BILL_GRACE_DAYS = 3;
+/** Monthly order value above which ₹399/month is cheaper than 5%. */
+export const PLAN_BREAK_EVEN = Math.round((MONTHLY_PLAN_PRICE * 100) / COMMISSION_PCT);

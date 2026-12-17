@@ -1,0 +1,64 @@
+# Xero — Scan. Print. Go.
+
+Print from your phone at any xerox shop. Customers scan the shop's QR (or find a shop nearby), add files, pay, and get a queue token. The shop owner sees a live queue with a **PRINT** button for each customer. Files are deleted automatically after pickup.
+
+A Fndora product · Made in Hyderabad.
+
+## What's inside
+
+**Customers** (no login, no app install)
+- `/shops`: nearby shops sorted by distance, with open/closed status, queue length, prices, search by area, and Directions (opens Google Maps)
+- `/s/<shop>`: order page. Add PDFs, photos, camera shots, typed text (any language), images from the web (search, paste a copied image, or paste a link), and ID cards (front + back on one A4). Choose B/W or colour, one or both sides, A4 or A3, copies and page range per file. Add services such as lamination, binding and photos. Live price.
+- `/o/<order>`: the live queue: "You're 4th in line", who's printing now, live status (In queue → Printing → Ready → Collected), and a sound/vibration alert when the order is ready. No token or code to remember; the customer just says their name at the counter.
+
+**Shop owners** (`/owner`)
+- Live queue with sound alerts. Each customer is a card with their own **PRINT** button; files with different printer settings (colour vs B/W, two-sided) get a separate button so you can set the printer correctly.
+- Buttons for Got ₹ (cash/UPI), Mark ready, Handed over (deletes the files and, in payouts mode, sends the shop its money) and Cancel (online payments are refunded automatically)
+- **Earnings**: live daily tracker showing what you earned after Xero's fee, total collected, pages printed, payments by hour/day, how customers paid, and every payment (when, who, phone, what, amount, you get). Today / Yesterday / 7 days / This month / any dates, plus CSV export.
+- Services & prices: 14 common services pre-filled; edit any price, switch any off, add your own
+- QR poster (A4, English + Telugu + Hindi), ready to print, plus a share link for orders from home
+- Shop profile: UPI ID, location, timings, open/closed toggle
+
+**Privacy**: Files are stored privately and deleted when the order is handed over or cancelled. A daily cleanup deletes anything older than 24 hours.
+
+**Payments**: Xero keeps 5% of every order (`COMMISSION_PCT` in `src/lib/config.ts`). There are three modes, set by environment variables:
+
+| Mode | How the money moves | Needs |
+|---|---|---|
+| **Pilot** (no Razorpay keys) | Customer pays the shop's UPI ID or cash. The owner confirms on the card. Xero's 5% shows in Earnings as "due" to settle monthly. | Nothing |
+| **Route** (`XERO_PAYOUT_MODE=route`, recommended) | Customer pays online. Razorpay splits it: 95% settles to the shop's linked account and 5% stays with Xero. | Razorpay account with Route activated, and each shop linked in `/admin` |
+| **Payouts** (`XERO_PAYOUT_MODE=payouts`) | Customer pays online and Xero receives 100%. When the owner presses Handed over, 95% is sent to the shop's UPI ID through RazorpayX. | RazorpayX business account with KYC done and a funded balance |
+
+Online orders join the queue only after payment. Unpaid ones expire after 2 hours, and a late payment on an expired order is refunded automatically. Shop owners can't change their payout account or the order amounts; the database blocks it. `/admin` (for emails listed in `ADMIN_EMAILS`) links shops to Razorpay, shows today's totals, and retries failed payouts.
+
+## Setup (about 10 minutes)
+
+1. **Supabase**: create a project (region: Mumbai). Open **SQL Editor**, paste the whole of `supabase/schema.sql`, and click **Run**.
+2. In Supabase → **Authentication → URL Configuration**, set Site URL to your site (e.g. `http://localhost:3000` while testing) and add `http://localhost:3000/owner/auth/callback` to Redirect URLs.
+3. Copy `.env.example` to `.env.local` and fill in the values from Supabase → **Project Settings → API Keys**. Never commit `.env.local`.
+4. Run:
+   ```bash
+   npm install
+   npm run dev
+   ```
+   Open http://localhost:3000.
+
+## Deploy (Vercel)
+
+Import the GitHub repo in Vercel and add the variables from `.env.local` (pick any long random string for `CRON_SECRET`). For online payments, add a Razorpay webhook to `https://your-site/api/razorpay/webhook` with the `order.paid` event (in payouts mode, also add a RazorpayX webhook to the same URL for `payout.*` events). Then add your Vercel URL to Supabase's Site URL and Redirect URLs (`https://your-site/owner/auth/callback`). The daily cleanup job in `vercel.json` runs automatically.
+
+## Pilot checklist (the Vanasthalipuram shop)
+
+- [ ] Sign up as the owner on the shop PC and tap "Use my location" while standing in the shop
+- [ ] Set real prices and enter the UPI ID
+- [ ] Print the QR poster and stick it on the counter
+- [ ] Keep the Queue page open in Chrome on the PC connected to the printer and turn on "Sound on"
+- [ ] Do 3 test orders from your phone: a PDF, a photo, and an ID card with lamination
+
+## Next up (v2)
+
+- Word/PowerPoint files (server-side conversion to PDF)
+- Opening password-protected PDFs (e-Aadhaar) in the browser
+- Passport photo maker (auto crop + white background)
+- WhatsApp/SMS "your order is ready" message
+- A Windows print helper that prints silently with the right settings

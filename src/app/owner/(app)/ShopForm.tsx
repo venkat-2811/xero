@@ -1,0 +1,203 @@
+"use client";
+
+import { useState } from "react";
+import { CheckCircle2, Loader2, LocateFixed } from "lucide-react";
+import { supabaseBrowser } from "@/lib/supabase/browser";
+import type { Shop } from "@/lib/types";
+
+type Form = {
+  name: string;
+  owner_name: string;
+  phone: string;
+  address: string;
+  area: string;
+  city: string;
+  hours: string;
+  upi_id: string;
+  lat: number | null;
+  lng: number | null;
+  accepts_remote: boolean;
+  accepts_counter: boolean;
+};
+
+const slugify = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 36) || "shop";
+
+export function ShopForm({
+  initial,
+  userId,
+  onSaved,
+  submitLabel,
+}: {
+  initial: Shop | null;
+  userId: string;
+  onSaved: (s: Shop) => void;
+  submitLabel: string;
+}) {
+  const [f, setF] = useState<Form>({
+    name: initial?.name ?? "",
+    owner_name: initial?.owner_name ?? "",
+    phone: initial?.phone ?? "",
+    address: initial?.address ?? "",
+    area: initial?.area ?? "",
+    city: initial?.city ?? "Hyderabad",
+    hours: initial?.hours ?? "9 AM – 9 PM",
+    upi_id: initial?.upi_id ?? "",
+    lat: initial?.lat ?? null,
+    lng: initial?.lng ?? null,
+    accepts_remote: initial?.accepts_remote ?? true,
+    accepts_counter: initial?.accepts_counter ?? true,
+  });
+  const [locating, setLocating] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [saved, setSaved] = useState(false);
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => {
+    setF((x) => ({ ...x, [k]: v }));
+    setSaved(false);
+  };
+
+  const locate = () => {
+    if (!navigator.geolocation) return setErr("This device can't share location.");
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        set("lat", +p.coords.latitude.toFixed(6));
+        set("lng", +p.coords.longitude.toFixed(6));
+        setLocating(false);
+      },
+      () => {
+        setErr("Location permission denied. Allow location to show your shop on the nearby list.");
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 15000 }
+    );
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    const phone = f.phone.replace(/\D/g, "").slice(-10);
+    if (phone.length !== 10) return setErr("Enter a 10-digit phone number.");
+    const upi = f.upi_id.trim();
+    if (upi && !/^[\w.\-]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,64}$/.test(upi)) return setErr("That UPI ID doesn't look right (example: 98xxxxxx@ybl).");
+    if (!f.accepts_counter && !upi) return setErr("Turn on cash at the shop, or add your UPI ID for online payments.");
+    setBusy(true);
+    const sb = supabaseBrowser();
+    const payload = {
+      name: f.name.trim(),
+      owner_name: f.owner_name.trim(),
+      phone,
+      address: f.address.trim(),
+      area: f.area.trim() || null,
+      city: f.city.trim() || "Hyderabad",
+      hours: f.hours.trim() || null,
+      upi_id: upi || null,
+      lat: f.lat,
+      lng: f.lng,
+      accepts_remote: f.accepts_remote,
+      accepts_counter: f.accepts_counter,
+    };
+    let res;
+    if (initial) {
+      res = await sb.from("shops").update(payload).eq("id", initial.id).select("*").single();
+    } else {
+      const base = slugify(`${f.name} ${f.area}`);
+      res = await sb
+        .from("shops")
+        .insert({ ...payload, owner_id: userId, slug: `${base}-${Math.random().toString(36).slice(2, 6)}` })
+        .select("*")
+        .single();
+    }
+    setBusy(false);
+    if (res.error) return setErr("Couldn't save. " + res.error.message);
+    setSaved(true);
+    onSaved(res.data as Shop);
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <div className="card p-5 space-y-3">
+        <h2 className="font-semibold">Shop details</h2>
+        <Field label="Shop name" value={f.name} onChange={(v) => set("name", v)} placeholder="Sai Xerox & Online Services" required />
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Owner name" value={f.owner_name} onChange={(v) => set("owner_name", v)} required />
+          <Field label="Shop phone" value={f.phone} onChange={(v) => set("phone", v)} inputMode="tel" required />
+        </div>
+        <Field label="Address" value={f.address} onChange={(v) => set("address", v)} placeholder="Shop no, street, landmark" required />
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Field label="Area" value={f.area} onChange={(v) => set("area", v)} placeholder="Vanasthalipuram" required />
+          <Field label="City" value={f.city} onChange={(v) => set("city", v)} required />
+          <Field label="Timings" value={f.hours} onChange={(v) => set("hours", v)} />
+        </div>
+        <div className="rounded-xl border border-line p-3 flex items-center gap-3">
+          <div className="flex-1 text-sm">
+            <p className="font-medium">Shop location</p>
+            <p className="text-muted">
+              {f.lat != null ? `Saved (${f.lat.toFixed(4)}, ${f.lng?.toFixed(4)})` : "Tap while you're at the shop so nearby customers can find you."}
+            </p>
+          </div>
+          <button type="button" className={f.lat != null ? "btn-ghost" : "btn-dark"} onClick={locate} disabled={locating}>
+            {locating ? <Loader2 size={16} className="animate-spin" /> : <LocateFixed size={16} />}
+            {f.lat != null ? "Update" : "Use my location"}
+          </button>
+        </div>
+      </div>
+
+      <div className="card p-5 space-y-3">
+        <h2 className="font-semibold">Getting paid</h2>
+        <Field
+          label="Your UPI ID (for online payments, coming soon)"
+          value={f.upi_id}
+          onChange={(v) => set("upi_id", v)}
+          placeholder="98xxxxxxxx@ybl"
+          autoCapitalize="off"
+        />
+        <Toggle on={f.accepts_counter} onChange={(v) => set("accepts_counter", v)} title="Accept cash at the shop" sub="Only for customers inside the shop. You print after they pay." />
+        <Toggle on={f.accepts_remote} onChange={(v) => set("accepts_remote", v)} title="Accept orders from home" sub="Customers send prints and pay online before coming (once online payments are on)" />
+      </div>
+
+      {err && <p className="text-sm text-danger">{err}</p>}
+      <button className="btn-primary btn-lg w-full sm:w-auto" disabled={busy}>
+        {busy ? <Loader2 size={18} className="animate-spin" /> : saved ? <CheckCircle2 size={18} /> : null}
+        {saved && initial ? "Saved" : submitLabel}
+      </button>
+    </form>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  ...rest
+}: { label: string; value: string; onChange: (v: string) => void } & Omit<
+  React.InputHTMLAttributes<HTMLInputElement>,
+  "onChange" | "value"
+>) {
+  return (
+    <label className="block">
+      <span className="label">{label}</span>
+      <input className="input" value={value} onChange={(e) => onChange(e.target.value)} {...rest} />
+    </label>
+  );
+}
+
+export function Toggle({ on, onChange, title, sub }: { on: boolean; onChange: (v: boolean) => void; title: string; sub?: string }) {
+  return (
+    <button type="button" onClick={() => onChange(!on)} className="w-full flex items-center gap-3 text-left">
+      <span className="flex-1">
+        <span className="block text-[15px] font-medium">{title}</span>
+        {sub && <span className="block text-sm text-muted">{sub}</span>}
+      </span>
+      <span className={`relative h-7 w-12 rounded-full transition ${on ? "bg-brand" : "bg-slate-300"}`}>
+        <span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} />
+      </span>
+    </button>
+  );
+}

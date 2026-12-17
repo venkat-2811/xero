@@ -39,7 +39,9 @@ export default function SettingsPage() {
               ? status?.mode === "payouts"
                 ? `Customers pay online. When you press “Handed over”, ${100 - COMMISSION_PCT}% is sent to your UPI ID (${shop.upi_id}) instantly; Xero keeps ${COMMISSION_PCT}%.`
                 : `Customers pay online. ${100 - COMMISSION_PCT}% of every payment goes straight to your bank account; Xero keeps ${COMMISSION_PCT}%.`
-              : "Online payments are coming soon. Until then customers inside your shop pay cash at the counter. Your Xero plan and bills are under Billing."}
+              : shop.upi_id
+                ? `Online card payments are coming soon. Customers already pay you directly by UPI (${shop.upi_id}) or cash; you tap “Got ₹… on UPI” or “Got ₹… cash” to unlock PRINT.`
+                : "Online payments are coming soon. Add your UPI ID below so customers can pay you directly by UPI. Cash works for customers inside your shop."}
           </p>
         </div>
       </section>

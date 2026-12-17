@@ -47,11 +47,17 @@ export async function POST(req: Request) {
 
   const allowed = paymentMethodsFor(shop);
   const payment = b.payment_method as PaymentMethod;
-  if (payment === "online" && !allowed.includes("online")) return bad("Online payment is coming soon. Please pay cash at the shop.");
+  if (payment === "online" && !allowed.includes("online")) return bad("Online payment is coming soon. Please pay the shop by UPI or cash.");
   if (payment === "counter" && source !== "walkin") {
     return bad("Cash is only for customers inside the shop. Scan the QR on the shop counter to order with cash.");
   }
-  if (!allowed.includes(payment)) return bad("That payment option isn't available at this shop.");
+  if (!allowed.includes(payment)) {
+    return bad(
+      source === "remote" && !allowed.includes("upi")
+        ? "This shop hasn't added its UPI ID yet, so it can't take orders from home. Please order inside the shop."
+        : "That payment option isn't available at this shop."
+    );
+  }
 
   const files: FileIn[] = Array.isArray(b.files) ? b.files.slice(0, 30) : [];
   const svcIn: { id: string; qty: number }[] = Array.isArray(b.services) ? b.services.slice(0, 30) : [];
@@ -123,7 +129,7 @@ export async function POST(req: Request) {
   }
 
   const total = round2(items.reduce((a, i) => a + Number(i.amount), 0));
-  if (payment === "online" && total < 1) return bad("Online payment needs a total of at least ₹1.");
+  if ((payment === "online" || payment === "upi") && total < 1) return bad("Paying by UPI needs a total of at least ₹1.");
   // Xero's share. Online: deducted automatically. Cash orders: billed weekly on the 5% plan, nothing on ₹399/month.
   const plan = planOn(await getPlanPeriods(shop.id), istDate());
   const commission = payment === "online" || plan !== "monthly" ? round2((total * COMMISSION_PCT) / 100) : 0;

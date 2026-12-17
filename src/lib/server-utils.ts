@@ -35,6 +35,7 @@ export function paymentMethodsFor(shop: {
   const methods: PaymentMethod[] = [];
   const online = onlineAvailable(shop);
   if (online) methods.push("online"); // shown as "Coming soon" until Razorpay is set up for this shop
+  if (shop.upi_id) methods.push("upi"); // customer pays the shop's own UPI directly; the owner confirms it
   if (shop.accepts_counter) methods.push("counter"); // cash at the shop, only for customers inside the shop
   return methods;
 }

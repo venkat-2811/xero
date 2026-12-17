@@ -7,6 +7,7 @@ import {
   Camera,
   ChevronRight,
   CreditCard,
+  Smartphone,
   FileText,
   Globe,
   Home,
@@ -770,7 +771,10 @@ function CheckoutSheet({
   const [note, setNote] = useState("");
   const onlineReady = methods.includes("online");
   const cashOk = walkin && methods.includes("counter");
-  const [payment, setPayment] = useState<PaymentMethod | undefined>(onlineReady ? "online" : cashOk ? "counter" : undefined);
+  const upiOk = methods.includes("upi");
+  const [payment, setPayment] = useState<PaymentMethod | undefined>(
+    onlineReady ? "online" : upiOk ? "upi" : cashOk ? "counter" : undefined
+  );
   const [payNote, setPayNote] = useState("");
   const [progress, setProgress] = useState<string | null>(null);
   const [err, setErr] = useState("");
@@ -818,7 +822,13 @@ function CheckoutSheet({
                 <Loader2 size={18} className="animate-spin" /> {progress}
               </>
             ) : (
-              <>{payment === "online" ? `Pay ${rupees(total)}` : `Place order · pay ${rupees(total)} at counter`}</>
+              <>
+                {payment === "online"
+                  ? `Pay ${rupees(total)}`
+                  : payment === "upi"
+                    ? `Place order · pay ${rupees(total)} by UPI`
+                    : `Place order · pay ${rupees(total)} at counter`}
+              </>
             )}
           </button>
         </>
@@ -857,12 +867,24 @@ function CheckoutSheet({
                 if (onlineReady) {
                   setPayment("online");
                   setPayNote("");
-                } else setPayNote("Online payment is coming soon. Please pay cash at the shop for now.");
+                } else setPayNote(upiOk ? "Online payment is coming soon. Pay the shop by UPI for now." : "Online payment is coming soon. Please pay cash at the shop for now.");
               }}
               icon={<CreditCard size={18} />}
               title="Pay online"
               sub="UPI, GPay, PhonePe, cards · you join the queue instantly"
             />
+            {upiOk && (
+              <PayOption
+                on={payment === "upi"}
+                onClick={() => {
+                  setPayment("upi");
+                  setPayNote("");
+                }}
+                icon={<Smartphone size={18} />}
+                title="Pay shop by UPI"
+                sub="GPay, PhonePe, Paytm · goes straight to the shop. They print once they see it."
+              />
+            )}
             {methods.includes("counter") && (
               <PayOption
                 on={payment === "counter"}

@@ -26,6 +26,17 @@ export async function GET(req: Request) {
     await deleteOrderFiles(o);
   }
 
+  // UPI orders the shop never confirmed within the retention window: cancel so they leave the queue
+  const { data: unconfirmed } = await db
+    .from("orders")
+    .select("id,shop_id")
+    .eq("payment_method", "upi")
+    .in("payment_status", ["pending", "claimed"])
+    .in("status", ["queued", "printing", "ready"])
+    .lt("created_at", cutoff)
+    .limit(500);
+  for (const o of unconfirmed ?? []) await db.from("orders").update({ status: "cancelled" }).eq("id", o.id);
+
   // finished orders, or anything older than the retention window
   const { data: stale } = await db
     .from("orders")

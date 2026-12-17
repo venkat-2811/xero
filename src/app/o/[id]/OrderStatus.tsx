@@ -81,10 +81,10 @@ export default function OrderStatus({ id, token }: { id: string; token: string }
   }, [load]);
 
   const upiLink =
-    data?.shop.upi_id && data.order.payment_method === "upi" && data.order.payment_status === "pending"
+    data?.shop.upi_id && data.order.payment_method === "upi" && ["pending", "claimed"].includes(data.order.payment_status)
       ? `upi://pay?pa=${encodeURIComponent(data.shop.upi_id)}&pn=${encodeURIComponent(data.shop.name)}&am=${Number(
           data.order.total
-        ).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Xero prints - ${data.order.customer_name ?? ""}`)}`
+        ).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Xero order ${data.order.queue_no ? "#" + data.order.queue_no + " " : ""}${data.order.customer_name ?? ""}`.slice(0, 50))}`
       : null;
 
   useEffect(() => {
@@ -261,8 +261,12 @@ export default function OrderStatus({ id, token }: { id: string; token: string }
                 Go to the counter and pay {rupees(order.total)} in cash. The shop prints your order once you&apos;ve paid.
               </p>
             ) : order.payment_status === "claimed" ? (
-              <p className="mt-2 flex items-center gap-2 text-sm text-ink-2">
-                <Clock size={16} className="text-warn" /> The shop will confirm your payment.
+              <p className="mt-2 rounded-lg bg-warn-bg px-3 py-2 text-sm font-medium text-warn flex items-center gap-2">
+                <Clock size={16} /> Waiting for the shop to see your {rupees(order.total)} UPI payment. They print once it&apos;s confirmed.
+              </p>
+            ) : needsPay ? (
+              <p className="mt-2 text-sm text-ink-2">
+                Pay {rupees(order.total)} to the shop by UPI. The shop prints your order once they see the payment.
               </p>
             ) : null}
 

@@ -242,8 +242,10 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
   const batches = batchesOf(job.items);
   const services = job.items.filter((i) => i.kind === "service");
   const paid = job.payment_status === "paid";
-  // Cash customers must be at the counter and pay before anything is printed.
-  const cashPending = job.payment_method === "counter" && !paid && job.status !== "completed" && job.status !== "cancelled";
+  // Cash and UPI orders: nothing prints until the owner confirms the money arrived.
+  const cashPending =
+    (job.payment_method === "counter" || job.payment_method === "upi") && !paid && job.status !== "completed" && job.status !== "cancelled";
+  const isUpi = job.payment_method === "upi";
   const active = job.status === "queued" || job.status === "printing";
   const filesGone = !!job.files_deleted_at;
   const minutes = Math.max(0, Math.round((Date.now() - new Date(job.submitted_at ?? job.created_at).getTime()) / 60000));
@@ -271,7 +273,6 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
 
   const print = (b: ReturnType<typeof batchesOf>[number]) =>
     act("print-" + b.label, async () => {
-      if (!paid && job.payment_method === "upi" && !confirm("Payment is not confirmed yet. Print anyway?")) return;
       const sb = supabaseBrowser();
       const parts = [];
       for (const it of b.items) {
@@ -331,9 +332,13 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
       {/* Print batches */}
       {cashPending && (
         <div className="mx-4 mb-3 rounded-xl bg-warn-bg border border-warn/20 p-3">
-          <p className="text-sm font-semibold text-warn">Cash order · print only after the customer pays</p>
+          <p className="text-sm font-semibold text-warn">
+            {isUpi ? "UPI order · print only after the money reaches you" : "Cash order · print only after the customer pays"}
+          </p>
           <p className="text-xs text-ink-2 mt-0.5">
-            Ask for {job.customer_name} at the counter and collect the cash first.
+            {isUpi
+              ? `${job.payment_status === "claimed" ? `${job.customer_name} says they paid. ` : ""}Check your UPI app for ${rupees(job.total)} from ${job.customer_name}${job.queue_no ? ` (note: Xero order #${job.queue_no})` : ""}.`
+              : `Ask for ${job.customer_name} at the counter and collect the cash first.`}
           </p>
           <button
             className="btn-dark w-full mt-2"
@@ -341,7 +346,7 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
             onClick={() => act("paid", () => update({ payment_status: "paid", paid_at: new Date().toISOString() }))}
           >
             {busy === "paid" ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />} Got{" "}
-            {rupees(job.total)} cash · unlock PRINT
+            {rupees(job.total)} {isUpi ? "on UPI" : "cash"} · unlock PRINT
           </button>
         </div>
       )}
@@ -382,7 +387,9 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
                 {filesGone
                   ? "Files deleted"
                   : cashPending
-                    ? "Collect cash to print"
+                    ? isUpi
+                      ? "Confirm UPI to print"
+                      : "Collect cash to print"
                     : printed.has(b.label)
                       ? "Print again"
                       : "PRINT"}
@@ -495,7 +502,7 @@ function PayBadge({ job }: { job: Job }) {
       </span>
     );
   if (job.payment_status === "paid")
-    return <span className="pill bg-mint text-brand-dark mt-1">{job.payment_method === "counter" ? "Paid cash" : "Paid"}</span>;
+    return <span className="pill bg-mint text-brand-dark mt-1">{job.payment_method === "counter" ? "Paid cash" : job.payment_method === "upi" ? "Paid UPI" : "Paid"}</span>;
   if (job.payment_status === "claimed")
     return (
       <span className="pill bg-warn-bg text-warn mt-1" title="Customer says they paid by UPI. Check your UPI app.">
@@ -503,5 +510,5 @@ function PayBadge({ job }: { job: Job }) {
       </span>
     );
   if (job.payment_method === "counter") return <span className="pill bg-warn-bg text-warn mt-1">Cash · not paid yet</span>;
-  return <span className="pill bg-slate-100 text-muted mt-1">UPI pending</span>;
+  return <span className="pill bg-slate-100 text-muted mt-1">UPI · not paid yet</span>;
 }

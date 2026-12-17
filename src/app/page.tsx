@@ -62,7 +62,7 @@ export default function Home() {
           {[
             { icon: QrCode, t: "Scan the shop QR", d: "Or pick a shop near you and order from home." },
             { icon: Upload, t: "Add anything", d: "PDFs, photos, typed text, images from the web, ID cards." },
-            { icon: Wallet, t: "Pay", d: "Price shown upfront. Pay online, or cash at the counter." },
+            { icon: Wallet, t: "Pay", d: "Price shown upfront. Pay the shop by UPI, or cash at the counter." },
             { icon: Ticket, t: "Watch the live queue", d: "See how many are ahead of you. Collect when it's ready." },
           ].map(({ icon: Icon, t, d }, i) => (
             <div key={t} className="card p-5">

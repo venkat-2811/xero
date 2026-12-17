@@ -89,7 +89,7 @@ export function ShopForm({
     if (phone.length !== 10) return setErr("Enter a 10-digit phone number.");
     const upi = f.upi_id.trim();
     if (upi && !/^[\w.\-]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,64}$/.test(upi)) return setErr("That UPI ID doesn't look right (example: 98xxxxxx@ybl).");
-    if (!f.accepts_counter && !upi) return setErr("Turn on cash at the shop, or add your UPI ID for online payments.");
+    if (!f.accepts_counter && !upi) return setErr("Turn on cash at the shop, or add your UPI ID so customers can pay you.");
     setBusy(true);
     const sb = supabaseBrowser();
     const payload = {
@@ -160,14 +160,14 @@ export function ShopForm({
       <div className="card p-5 space-y-3">
         <h2 className="font-semibold">Getting paid</h2>
         <Field
-          label="Your UPI ID (for online payments, coming soon)"
+          label="Your UPI ID (customers pay you directly)"
           value={f.upi_id}
           onChange={(v) => set("upi_id", v)}
           placeholder="98xxxxxxxx@ybl"
           autoCapitalize="off"
         />
         <Toggle on={f.accepts_counter} onChange={(v) => set("accepts_counter", v)} title="Accept cash at the shop" sub="Only for customers inside the shop. You print after they pay." />
-        <Toggle on={f.accepts_remote} onChange={(v) => set("accepts_remote", v)} title="Accept orders from home" sub="Customers send prints and pay online before coming (once online payments are on)" />
+        <Toggle on={f.accepts_remote} onChange={(v) => set("accepts_remote", v)} title="Accept orders from home" sub="Customers send prints from home and pay you by UPI first. Needs your UPI ID." />
       </div>
 
       {!initial && (

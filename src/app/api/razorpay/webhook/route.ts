@@ -12,7 +12,12 @@ export async function POST(req: Request) {
   if (!verifyWebhookSignature(raw, req.headers.get("x-razorpay-signature") ?? "")) {
     return NextResponse.json({ error: "bad signature" }, { status: 400 });
   }
-  const evt = JSON.parse(raw);
+  let evt;
+  try {
+    evt = JSON.parse(raw);
+  } catch {
+    return NextResponse.json({ error: "bad body" }, { status: 400 });
+  }
   if (evt.event === "order.paid" || evt.event === "payment.captured") {
     const payment = evt.payload?.payment?.entity;
     const rpOrderId = payment?.order_id ?? evt.payload?.order?.entity?.id;
@@ -29,7 +34,9 @@ export async function POST(req: Request) {
     // A shop paid its Xero bill
     const link = evt.payload?.payment_link?.entity;
     const paymentId = evt.payload?.payment?.entity?.id ?? null;
-    if (link?.reference_id) await markInvoicePaid(link.reference_id, paymentId);
+    // This Razorpay account is shared with other Fndora products: only handle Xero's own bills
+    const ref = String(link?.reference_id ?? "");
+    if (link?.notes?.xero_invoice && /^[0-9a-f-]{36}$/i.test(ref)) await markInvoicePaid(ref, paymentId);
   }
   if (typeof evt.event === "string" && evt.event.startsWith("payout.")) {
     // RazorpayX: payout.processed / payout.reversed / payout.failed / payout.rejected ...

@@ -20,7 +20,7 @@ export function isAdminEmail(email: string | null | undefined) {
 export async function requireAdmin(opts: { mfa?: boolean } = {}) {
   const sb = await supabaseServer();
   const { data } = await sb.auth.getUser();
-  if (!data.user) redirect("/owner/login");
+  if (!data.user) notFound();
   if (!isAdminEmail(data.user.email)) notFound();
   if (opts.mfa !== false) {
     const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();

@@ -531,7 +531,7 @@ const JobCard = memo(function JobCard({ job, position, onChange }: { job: Job; p
           </p>
           <p className="text-xs text-ink-2 mt-0.5">
             {isUpi
-              ? `${job.payment_status === "claimed" ? `${job.customer_name} says they paid. ` : ""}Check your UPI app for ${rupees(job.total)} from ${job.customer_name}${job.queue_no ? ` (note: Xero order #${job.queue_no})` : ""}.`
+              ? `${job.payment_status === "claimed" ? `${job.customer_name} says they paid. ` : ""}Check your UPI app for ${rupees(job.total)} from ${job.customer_name}.`
               : `Ask for ${job.customer_name} at the counter and collect the cash first.`}
           </p>
           <button

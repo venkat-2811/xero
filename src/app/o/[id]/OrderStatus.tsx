@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BellRing, Check, CheckCircle2, Clock, CreditCard, Loader2, MapPin, Navigation, Phone, Printer, ShieldCheck, User, XCircle } from "lucide-react";
 import { payWithRazorpay } from "@/lib/razorpay-client";
+import { UpiPay } from "./UpiPay";
 import { Logo } from "@/components/Logo";
 import { rupees } from "@/lib/pricing";
 import { directionsUrl } from "@/lib/geo";
@@ -36,7 +37,6 @@ const STEPS = [
 export default function OrderStatus({ id, token, first }: { id: string; token: string; first: Data | null }) {
   const [data, setData] = useState<Data | null>(first);
   const [error, setError] = useState("");
-  const [qr, setQr] = useState("");
   const [paying, setPaying] = useState(false);
   const [payErr, setPayErr] = useState("");
   const lastStatus = useRef<string | null>(first?.order.status ?? null);
@@ -122,17 +122,6 @@ export default function OrderStatus({ id, token, first }: { id: string; token: s
     }
     void load();
   };
-
-  const upiLink =
-    data?.shop.upi_id && data.order.payment_method === "upi" && ["pending", "claimed"].includes(data.order.payment_status)
-      ? `upi://pay?pa=${encodeURIComponent(data.shop.upi_id)}&pn=${encodeURIComponent(data.shop.name)}&am=${Number(
-          data.order.total
-        ).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Xero order ${data.order.queue_no ? "#" + data.order.queue_no + " " : ""}${data.order.customer_name ?? ""}`.slice(0, 50))}`
-      : null;
-
-  useEffect(() => {
-    if (upiLink) import("qrcode").then((m) => m.default.toDataURL(upiLink, { margin: 1, width: 360 })).then(setQr);
-  }, [upiLink]);
 
   if (error && !data) {
     return (
@@ -327,21 +316,11 @@ export default function OrderStatus({ id, token, first }: { id: string; token: s
               </p>
             ) : null}
 
-            {needsPay && upiLink && (
-              <div className="mt-3 space-y-3">
-                <a href={upiLink} className="btn-primary btn-lg w-full">
-                  Pay {rupees(order.total)} with UPI app
-                </a>
-                {qr && (
-                  <div className="hidden sm:flex items-center gap-4 rounded-xl border border-line p-3">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={qr} alt="UPI QR" loading="lazy" decoding="async" className="size-32" />
-                    <p className="text-sm text-muted">On a computer? Scan this with any UPI app on your phone.</p>
-                  </div>
-                )}
-                <p className="text-xs text-muted text-center">Paying to {shop.upi_id}</p>
+            {needsPay && shop.upi_id && (
+              <div className="space-y-3">
+                <UpiPay upiId={shop.upi_id} shopName={shop.name} total={Number(order.total)} walkin={order.source === "walkin"} />
                 <button
-                  className="btn-ghost w-full"
+                  className="btn-dark btn-lg w-full"
                   onClick={() => tap("claim", { payment_status: "claimed" })}
                 >
                   <Check size={16} /> I&apos;ve paid

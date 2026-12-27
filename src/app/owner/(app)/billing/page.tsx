@@ -276,7 +276,7 @@ export default function BillingPage() {
                   carriedTotal > 0 ? ` · plus ${rupees(carriedTotal)} carried` : ""
                 }`
               : freeLeft > 0
-                ? `Free until ${fmtDate(addDays(shop.billing_starts_on!, -1), { day: "numeric", month: "long" })}. After that you pay only for the days you use.`
+                ? `Free until ${fmtDate(addDays(shop.billing_starts_on!, -1), { day: "numeric", month: "long" })}.`
                 : `Billed on ${fmtDate(firstOfNextMonth(today), { day: "numeric", month: "long" })}, only for the days you were on this plan`}
           </p>
         </div>

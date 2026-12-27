@@ -50,12 +50,13 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       const sb = supabaseBrowser();
-      const { data } = await sb.auth.getUser();
-      if (!data.user) {
+      // Read from this device, no waiting. The database checks the login itself on every request.
+      const { data } = await sb.auth.getSession();
+      if (!data.session) {
         router.replace("/owner/login");
         return;
       }
-      setUser(data.user);
+      setUser(data.session.user);
       await reloadShop();
       setReady(true);
     })();
@@ -64,8 +65,10 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
   // No print price yet → customers can't order, so say it on every owner page
   const [noPrices, setNoPrices] = useState(false);
   const shopId = shop?.id;
+  const onPrices = path === "/owner/services";
   useEffect(() => {
-    if (!shopId || path === "/owner/services") return setNoPrices(false);
+    // checked once, and again after leaving the Prices page
+    if (!shopId || onPrices) return setNoPrices(false);
     supabaseBrowser()
       .from("services")
       .select("id", { count: "exact", head: true })
@@ -73,16 +76,16 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
       .eq("category", "print")
       .eq("is_active", true)
       .then(({ count, error }: { count: number | null; error: unknown }) => setNoPrices(!error && count === 0));
-  }, [shopId, path]);
+  }, [shopId, onPrices]);
 
   // Unpaid Xero bill → banner on every owner page
   useEffect(() => {
-    if (!shop) return;
+    if (!shopId) return;
     const load = async () => {
       const { data } = await supabaseBrowser()
         .from("invoices")
         .select("amount,due_at,razorpay_link_url")
-        .eq("shop_id", shop.id)
+        .eq("shop_id", shopId)
         .eq("status", "open")
         .order("due_at")
         .limit(5);
@@ -94,9 +97,9 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
       });
     };
     load();
-    const t = setInterval(load, 60000);
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 5 * 60000);
     return () => clearInterval(t);
-  }, [shop]);
+  }, [shopId]);
 
   useEffect(() => {
     if (!ready) return;

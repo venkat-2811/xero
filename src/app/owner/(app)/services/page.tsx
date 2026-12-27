@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, Loader2, PartyPopper, Plus, Trash2 } from "lucide-react";
+import { shopChanged } from "@/lib/owner-changed";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import type { Service } from "@/lib/types";
 import { useShop } from "../OwnerContext";
@@ -27,6 +28,7 @@ export default function ServicesPage() {
   const shop = useShop();
   const [list, setList] = useState<Service[] | null>(null);
   const [welcome, setWelcome] = useState(false);
+  const [err, setErr] = useState("");
   const [savedId, setSavedId] = useState<string | null>(null);
   const [draft, setDraft] = useState({ name: "", category: "other" as Service["category"], unit: "item" as Service["unit"], price: "" });
   const [adding, setAdding] = useState(false);
@@ -43,9 +45,17 @@ export default function ServicesPage() {
   }, [load]);
 
   const patch = async (id: string, p: Partial<Service>) => {
+    const before = list!.find((s) => s.id === id)!;
     setList((xs) => xs!.map((s) => (s.id === id ? { ...s, ...p } : s)));
     const { error } = await supabaseBrowser().from("services").update(p).eq("id", id);
-    if (!error) {
+    if (error) {
+      // put back only what this change touched
+      const old = Object.fromEntries(Object.keys(p).map((k) => [k, before[k as keyof Service]]));
+      setList((xs) => xs!.map((s) => (s.id === id ? { ...s, ...old } : s)));
+      setErr(`Couldn't save “${before.name}”. Check your internet and try again.`);
+    } else {
+      shopChanged();
+      setErr("");
       setSavedId(id);
       setTimeout(() => setSavedId((x) => (x === id ? null : x)), 1200);
     }
@@ -53,8 +63,12 @@ export default function ServicesPage() {
 
   const remove = async (s: Service) => {
     if (!confirm(`Delete “${s.name}”?`)) return;
-    await supabaseBrowser().from("services").delete().eq("id", s.id);
-    load();
+    setList((xs) => xs!.filter((x) => x.id !== s.id));
+    const { error } = await supabaseBrowser().from("services").delete().eq("id", s.id);
+    if (error) {
+      setErr(`Couldn't delete “${s.name}”. Please try again.`);
+      load();
+    } else shopChanged();
   };
 
   return (
@@ -77,6 +91,12 @@ export default function ServicesPage() {
       <h1 className="text-2xl font-bold">Services & prices</h1>
       <p className="text-muted text-sm">You decide every price. Customers see a service only after you add its price. Changes are live instantly.</p>
 
+      {err && (
+        <p role="alert" className="mt-3 rounded-xl bg-[#fef2f2] px-4 py-3 text-sm font-medium text-danger">
+          {err}
+        </p>
+      )}
+
       {!list ? (
         <Loader2 className="mt-8 animate-spin text-brand" />
       ) : (
@@ -85,7 +105,7 @@ export default function ServicesPage() {
             <PrintPrices
               services={list}
               onSave={async (rows) => {
-                for (const r of rows) await patch(r.id, { price: r.price, is_active: true });
+                await Promise.all(rows.map((r) => patch(r.id, { price: r.price, is_active: true })));
               }}
             />
           )}
@@ -114,6 +134,7 @@ export default function ServicesPage() {
                           className="flex-1 min-w-0 bg-transparent text-[15px] outline-none rounded-md focus:ring-4 focus:ring-mint"
                           aria-label="Service name"
                           maxLength={80}
+                          key={s.name}
                           defaultValue={s.name}
                           onBlur={(e) => {
                             const v = e.target.value.trim();
@@ -132,6 +153,7 @@ export default function ServicesPage() {
                           inputMode="decimal"
                           min={0}
                           step="0.5"
+                          key={s.price}
                           defaultValue={s.price}
                           onBlur={(e) => {
                             const v = toPrice(e.target.value);
@@ -194,6 +216,7 @@ export default function ServicesPage() {
                 .insert({ shop_id: shop.id, name: draft.name.trim(), category: draft.category, unit: draft.unit, price, sort: 200 });
               setDraft({ name: "", category: "other", unit: "item", price: "" });
               setAdding(false);
+              shopChanged();
               load();
             }}
           >

@@ -1,6 +1,11 @@
 import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
 import "./globals.css";
 import { ShareSetup } from "@/components/ShareSetup";
+
+// Served from our own site, so the page never waits for Google Fonts
+const inter = localFont({ src: "../fonts/inter-latin-wght-normal.woff2", weight: "100 900", variable: "--font-inter", display: "swap" });
+const outfit = localFont({ src: "../fonts/outfit-latin-wght-normal.woff2", weight: "100 900", variable: "--font-outfit", display: "swap" });
 
 export const metadata: Metadata = {
   title: { default: "Xero · Scan. Print. Go.", template: "%s · Xero" },
@@ -19,15 +24,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=Noto+Sans+Telugu:wght@400;600&display=swap"
-        />
-      </head>
+    <html lang="en" className={`${inter.variable} ${outfit.variable}`}>
       <body>
         {children}
         <ShareSetup />

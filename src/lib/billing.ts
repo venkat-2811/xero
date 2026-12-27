@@ -3,10 +3,10 @@ import { supabaseAdmin } from "./supabase/admin";
 import { createPaymentLink, fetchPaymentLink, razorpayConfigured } from "./razorpay";
 import { BILL_GRACE_DAYS, MIN_BILL_AMOUNT, MONTHLY_PLAN_PRICE, type Plan } from "./config";
 import { round2 } from "./pricing";
+import { fetchAll, mapLimit } from "./parallel";
 
 import {
   addDays,
-  daysInMonth,
   firstOfMonth,
   invoiceLabel,
   istDate,
@@ -36,32 +36,55 @@ export async function generateBills(today = istDate()) {
   const monthStart = firstOfMonth(addDays(firstOfMonth(today), -1));
   const monthEnd = lastOfMonth(monthStart);
 
-  const [{ data: shops }, { data: periods }] = await Promise.all([
-    db.from("shops").select("id,name,owner_name,phone,billing_starts_on"),
-    db.from("plan_periods").select("shop_id,plan,starts_on"),
+  // Everything for all shops is read once, up front. Nothing below asks the database per shop unless there is a bill to make.
+  const [shops, periods, orders, existing, carried] = await Promise.all([
+    fetchAll<ShopRow>((a, b) => db.from("shops").select("id,name,owner_name,phone,billing_starts_on").order("id").range(a, b)),
+    fetchAll<PlanPeriod>((a, b) => db.from("plan_periods").select("shop_id,plan,starts_on").order("shop_id").order("starts_on").range(a, b)),
+    // orders printed / handed over last week that carry a fee
+    fetchAll<BilledOrder>((a, b) =>
+      db
+        .from("orders")
+        .select("id,shop_id,total,commission,payment_status,billable_at")
+        .gte("billable_at", istStart(weekStart))
+        .lt("billable_at", istStart(addDays(weekEnd, 1)))
+        .neq("payment_method", "online") // online orders: Xero's share was already deducted at payment
+        .gt("commission", 0) // orders placed on the free plan carry no fee
+        .order("id")
+        .range(a, b)
+    ),
+    fetchAll<{ shop_id: string; plan: Plan; period_start: string }>((a, b) =>
+      db.from("invoices").select("id,shop_id,plan,period_start").in("period_start", [weekStart, monthStart]).order("id").range(a, b)
+    ),
+    fetchAll<Carried>((a, b) =>
+      db.from("invoices").select("id,shop_id,amount").eq("status", "carried").is("rolled_into", null).order("id").range(a, b)
+    ),
   ]);
-  const created: string[] = [];
+  const periodsOf = groupBy(periods, (p) => p.shop_id);
+  const ordersOf = groupBy(orders, (o) => o.shop_id);
+  const carriedOf = groupBy(carried, (c) => c.shop_id);
+  const billed = new Set(existing.map((i) => `${i.shop_id} ${i.plan} ${i.period_start}`));
+  const monthDays: string[] = [];
+  for (let d = monthStart; d <= monthEnd; d = addDays(d, 1)) monthDays.push(d);
 
-  for (const shop of (shops ?? []) as ShopRow[]) {
-    const mine = ((periods ?? []) as PlanPeriod[]).filter((p) => p.shop_id === shop.id);
+  let created = 0;
+  await mapLimit(shops, 5, async (shop) => {
+    const mine = periodsOf.get(shop.id) ?? [];
+    const make = async (b: Bill) => {
+      if (billed.has(`${shop.id} ${b.plan} ${b.period_start}`)) return;
+      const inv = await createInvoice(shop, b, carriedOf.get(shop.id) ?? []);
+      if (!inv) return;
+      created++;
+      // small amounts wait for the next bill, which may be the one made a moment later
+      carriedOf.set(shop.id, inv.carried ? [inv.carried] : []);
+    };
 
-    // 5% plan: weekly bill for orders printed / handed over last week
-    const { data: orders } = await db
-      .from("orders")
-      .select("total,commission,payment_method,payment_status,billable_at")
-      .eq("shop_id", shop.id)
-      .gte("billable_at", istStart(weekStart))
-      .lt("billable_at", istStart(addDays(weekEnd, 1)));
-    const billable = (orders ?? []).filter(
-      (o) =>
-        o.payment_method !== "online" && // online orders: Xero's share was already deducted at payment
-        o.payment_status !== "refunded" &&
-        Number(o.commission) > 0 && // orders placed on the free plan carry no fee
-        istDate(new Date(o.billable_at)) >= shop.billing_starts_on &&
-        planOn(mine, istDate(new Date(o.billable_at))) === "commission"
-    );
+    // 5% plan: weekly bill
+    const billable = (ordersOf.get(shop.id) ?? []).filter((o) => {
+      const day = istDate(new Date(o.billable_at));
+      return o.payment_status !== "refunded" && day >= shop.billing_starts_on && planOn(mine, day) === "commission";
+    });
     if (billable.length) {
-      const id = await createInvoice(shop, {
+      await make({
         plan: "commission",
         period_start: weekStart,
         period_end: weekEnd,
@@ -69,56 +92,56 @@ export async function generateBills(today = istDate()) {
         order_value: round2(billable.reduce((a, o) => a + Number(o.total), 0)),
         fee: round2(billable.reduce((a, o) => a + Number(o.commission), 0)),
       });
-      if (id) created.push(id);
     }
 
-    // ₹999 plan: bill last month, counting only the days the shop was on it
-    let monthlyDays = 0;
-    for (let d = monthStart; d <= monthEnd; d = addDays(d, 1))
-      if (d >= shop.billing_starts_on && planOn(mine, d) === "monthly") monthlyDays++;
-    if (monthlyDays > 0) {
-      const id = await createInvoice(shop, {
+    // ₹1,999 plan: bill last month, counting only the days the shop was on it
+    const monthlyDays = monthDays.filter((d) => d >= shop.billing_starts_on && planOn(mine, d) === "monthly").length;
+    if (monthlyDays) {
+      await make({
         plan: "monthly",
         period_start: monthStart,
         period_end: monthEnd,
         orders_count: 0,
         order_value: 0,
-        fee: round2((MONTHLY_PLAN_PRICE * monthlyDays) / daysInMonth(monthStart)),
+        fee: round2((MONTHLY_PLAN_PRICE * monthlyDays) / monthDays.length),
       });
-      if (id) created.push(id);
     }
-  }
+  });
 
   // Bills whose payment link couldn't be made earlier, and links that were paid but missed by the webhook
-  const { data: open } = await db.from("invoices").select("id,shop_id,razorpay_link_id").eq("status", "open");
-  for (const inv of open ?? []) {
-    if (!inv.razorpay_link_id) await ensurePaymentLink(inv.id);
-    else await refreshInvoice(inv.id);
-  }
-  return { created: created.length, weekStart, monthStart };
+  const open = await fetchAll<OpenInvoice>((a, b) =>
+    db.from("invoices").select("id,razorpay_link_id").eq("status", "open").order("id").range(a, b)
+  );
+  await checkOpenInvoices(open);
+  return { created, weekStart, monthStart };
 }
 
-async function createInvoice(
-  shop: ShopRow,
-  b: { plan: Plan; period_start: string; period_end: string; orders_count: number; order_value: number; fee: number }
-) {
-  const db = supabaseAdmin();
-  const { data: exists } = await db
-    .from("invoices")
-    .select("id")
-    .eq("shop_id", shop.id)
-    .eq("plan", b.plan)
-    .eq("period_start", b.period_start)
-    .maybeSingle();
-  if (exists) return null;
+type BilledOrder = { shop_id: string; total: number; commission: number; payment_status: string; billable_at: string };
+type Carried = { id: string; shop_id: string; amount: number };
+type Bill = { plan: Plan; period_start: string; period_end: string; orders_count: number; order_value: number; fee: number };
+type OpenInvoice = { id: string; razorpay_link_id: string | null };
 
-  const { data: carried } = await db
-    .from("invoices")
-    .select("id,amount")
-    .eq("shop_id", shop.id)
-    .eq("status", "carried")
-    .is("rolled_into", null);
-  const carriedIn = round2((carried ?? []).reduce((a, c) => a + Number(c.amount), 0));
+function groupBy<T>(rows: T[], key: (r: T) => string) {
+  const m = new Map<string, T[]>();
+  for (const r of rows) {
+    const k = key(r);
+    const list = m.get(k);
+    if (list) list.push(r);
+    else m.set(k, [r]);
+  }
+  return m;
+}
+
+/** Makes missing payment links and checks existing ones, a few at a time (Razorpay limits how fast we may ask). */
+export async function checkOpenInvoices(open: OpenInvoice[]) {
+  await mapLimit(open, 5, (inv) =>
+    inv.razorpay_link_id ? checkPaymentLink({ id: inv.id, razorpay_link_id: inv.razorpay_link_id }) : ensurePaymentLink(inv.id)
+  );
+}
+
+async function createInvoice(shop: ShopRow, b: Bill, carried: Carried[]) {
+  const db = supabaseAdmin();
+  const carriedIn = round2(carried.reduce((a, c) => a + Number(c.amount), 0));
   const amount = round2(b.fee + carriedIn);
   const isSmall = amount < MIN_BILL_AMOUNT;
 
@@ -137,19 +160,19 @@ async function createInvoice(
     .single();
   if (error || !inv) return null; // another run created it first
 
-  if (carried?.length) {
+  if (carried.length) {
     await db.from("invoices").update({ rolled_into: inv.id }).in("id", carried.map((c) => c.id));
   }
-  if (!isSmall) await ensurePaymentLink(inv.id);
-  return inv.id as string;
+  // the payment link is made with the other open bills at the end of the run
+  return { carried: isSmall ? { id: inv.id as string, shop_id: shop.id, amount } : null };
 }
 
 export async function ensurePaymentLink(invoiceId: string) {
   if (!razorpayConfigured()) return;
   const db = supabaseAdmin();
-  const { data: inv } = await db.from("invoices").select("*").eq("id", invoiceId).single();
-  if (!inv || inv.status !== "open" || inv.razorpay_link_id) return;
-  const { data: shop } = await db.from("shops").select("name,owner_name,phone").eq("id", inv.shop_id).single();
+  const { data } = await db.from("invoices").select("*,shops(name,owner_name,phone)").eq("id", invoiceId).single();
+  if (!data || data.status !== "open" || data.razorpay_link_id) return;
+  const { shops: shop, ...inv } = data;
   try {
     const link = await createPaymentLink({
       amount: Number(inv.amount),
@@ -166,10 +189,8 @@ export async function ensurePaymentLink(invoiceId: string) {
 }
 
 /** Checks Razorpay for a bill's payment (backup for a missed webhook). */
-export async function refreshInvoice(invoiceId: string) {
-  const db = supabaseAdmin();
-  const { data: inv } = await db.from("invoices").select("id,status,razorpay_link_id").eq("id", invoiceId).single();
-  if (!inv || inv.status !== "open" || !inv.razorpay_link_id || !razorpayConfigured()) return;
+async function checkPaymentLink(inv: { id: string; razorpay_link_id: string }) {
+  if (!razorpayConfigured()) return;
   try {
     const link = await fetchPaymentLink(inv.razorpay_link_id);
     if (link.status === "paid") await markInvoicePaid(inv.id, link.payments?.[0]?.payment_id ?? null);

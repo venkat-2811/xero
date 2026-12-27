@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Check, ClipboardPaste, Link2, Loader2, Search } from "lucide-react";
 import { Sheet } from "@/components/Sheet";
-import { FriendlyError } from "@/lib/pdf-client";
+import { FriendlyError } from "@/lib/pdf-errors";
 
 type Result = { id: string; title: string; thumb: string; url: string; creator?: string; license?: string };
 
@@ -137,7 +137,7 @@ export function WebImageSheet({
                       title={r.title}
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={r.thumb} alt={r.title} loading="lazy" className="size-full object-cover" />
+                      <img src={r.thumb} alt={r.title} loading="lazy" decoding="async" className="size-full object-cover" />
                       {(adding === key || done) && (
                         <span className="absolute inset-0 grid place-items-center bg-ink/50 text-white">
                           {done ? <Check size={26} /> : <Loader2 size={22} className="animate-spin" />}

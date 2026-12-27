@@ -15,13 +15,11 @@ import {
   setGraphicsState,
   type PDFPage,
 } from "pdf-lib";
+import { FriendlyError, LockedPdfError } from "./pdf-errors";
 
 const A4: [number, number] = [595.28, 841.89]; // points
 const MM = 72 / 25.4;
 
-export class FriendlyError extends Error {}
-/** Password-protected PDF, e.g. e-Aadhaar or a bank statement. */
-export class LockedPdfError extends Error {}
 
 export async function readPdf(file: Blob): Promise<{ bytes: Uint8Array; pages: number }> {
   const bytes = new Uint8Array(await file.arrayBuffer());

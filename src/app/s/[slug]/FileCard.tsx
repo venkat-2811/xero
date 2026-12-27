@@ -53,7 +53,7 @@ export function FileCard({
           <div className="size-12 rounded-xl bg-paper border border-line overflow-hidden grid place-items-center text-ink-2">
             {f.preview ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={f.preview} alt="" className="size-full object-cover object-top" />
+              <img src={f.preview} alt="" loading="lazy" decoding="async" className="size-full object-cover object-top" />
             ) : f.kind === "text" ? (
               <Type size={20} />
             ) : f.kind === "idcard" ? (

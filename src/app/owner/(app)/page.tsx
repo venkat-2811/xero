@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BellRing,
   CheckCircle2,
@@ -18,7 +18,8 @@ import {
 } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { parsePageRange, rupees } from "@/lib/pricing";
-import { buildPrintPdf, printPdfBytes, type PrintPart } from "@/lib/pdf-client";
+import type { PrintPart } from "@/lib/pdf-client";
+import { FriendlyError } from "@/lib/pdf-errors";
 import type { Order, OrderItem } from "@/lib/types";
 import { useOwner, useShop } from "./OwnerContext";
 import { Toggle } from "./ShopForm";
@@ -26,6 +27,27 @@ import { Toggle } from "./ShopForm";
 type Job = Order & { items: OrderItem[] };
 type Tab = "queue" | "ready" | "done";
 
+const WITH_ITEMS = "*,items:order_items(*)";
+const toJob = (o: Job): Job => ({ ...o, total: Number(o.total) });
+
+/** Downloads kept in memory while their order is on screen: PRINT is instant and "Print again" costs nothing. */
+const fileCache = new Map<string, Promise<ArrayBuffer>>();
+function openFile(it: OrderItem) {
+  const path = it.file_path!;
+  let hit = fileCache.get(path);
+  if (!hit) {
+    hit = (async () => {
+      const { data, error } = await supabaseBrowser().storage.from("jobs").download(path);
+      if (error || !data) throw new FriendlyError(`Couldn't open “${it.file_name}”. The file may have been deleted.`);
+      return (data as Blob).arrayBuffer();
+    })();
+    fileCache.set(path, hit);
+    hit.catch(() => fileCache.delete(path)); // try again next time
+  }
+  return hit;
+}
+
+const loadPdfTools = () => import("@/lib/pdf-client");
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
 function beep() {
@@ -53,40 +75,54 @@ export default function QueuePage() {
   const soundRef = useRef(sound);
   soundRef.current = sound;
 
+  // Taps the server hasn't confirmed yet. They stay on screen even if fresh data arrives in between.
+  const waiting = useRef(new Map<string, Partial<Order>>());
+  const [problem, setProblem] = useState("");
+
+  const show = useCallback((next: Job[]) => {
+    // sound and vibration for new orders
+    const queued = next.filter((o) => o.status === "queued").map((o) => o.id);
+    if (seen.current && queued.some((id) => !seen.current!.has(id))) {
+      if (soundRef.current) beep();
+      navigator.vibrate?.(200);
+    }
+    seen.current = new Set([...(seen.current ?? []), ...next.map((o) => o.id)]);
+    setJobs(next.map((o) => ({ ...o, ...waiting.current.get(o.id) })));
+  }, []);
+
+  const loadNo = useRef(0);
+  const loading = useRef(false);
   const load = useCallback(async () => {
+    const mine = ++loadNo.current;
+    loading.current = true;
     const sb = supabaseBrowser();
     const [active, done] = await Promise.all([
-      sb.from("orders").select("*").eq("shop_id", shop.id).in("status", ["queued", "printing", "ready"]).order("submitted_at"),
       sb
         .from("orders")
-        .select("*")
+        .select(WITH_ITEMS)
+        .eq("shop_id", shop.id)
+        .in("status", ["queued", "printing", "ready"])
+        .order("submitted_at")
+        .order("position", { referencedTable: "order_items" }),
+      sb
+        .from("orders")
+        .select(WITH_ITEMS)
         .eq("shop_id", shop.id)
         .in("status", ["completed", "cancelled"])
         .eq("queue_date", today())
         .order("submitted_at", { ascending: false })
+        .order("position", { referencedTable: "order_items" })
         .limit(100),
     ]);
-    const orders = [...(active.data ?? []), ...(done.data ?? [])] as Order[];
-    const ids = orders.map((o) => o.id);
-    const { data: items } = ids.length
-      ? await sb.from("order_items").select("*").in("order_id", ids).order("position")
-      : { data: [] };
-    const byOrder: Record<string, OrderItem[]> = {};
-    for (const it of (items ?? []) as OrderItem[]) (byOrder[it.order_id] ??= []).push(it);
-    const next = orders.map((o) => ({ ...o, total: Number(o.total), items: byOrder[o.id] ?? [] }));
+    if (mine !== loadNo.current) return; // a newer load is on its way
+    loading.current = false;
+    if (active.error || done.error) return setProblem("Can't reach Xero. Check your internet; this page keeps trying.");
+    setProblem((p) => (p.startsWith("Can't reach") ? "" : p));
+    show([...(active.data ?? []), ...(done.data ?? [])].map(toJob));
+  }, [shop.id, show]);
 
-    // alert for new orders
-    const queuedIds = next.filter((o) => o.status === "queued").map((o) => o.id);
-    if (seen.current) {
-      const fresh = queuedIds.filter((id) => !seen.current!.has(id));
-      if (fresh.length) {
-        if (soundRef.current) beep();
-        navigator.vibrate?.(200);
-      }
-    }
-    seen.current = new Set(next.map((o) => o.id));
-    setJobs(next);
-  }, [shop.id]);
+  const jobsRef = useRef<Job[] | null>(null);
+  jobsRef.current = jobs;
 
   useEffect(() => {
     load();
@@ -94,18 +130,61 @@ export default function QueuePage() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const channel = sb
       .channel(`orders-${shop.id}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "orders", filter: `shop_id=eq.${shop.id}` }, () => {
-        clearTimeout(timer);
-        timer = setTimeout(load, 400);
-      })
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "orders", filter: `shop_id=eq.${shop.id}` },
+        (e: { eventType: string; new: Partial<Order> }) => {
+          const row = e.new;
+          const known = e.eventType === "UPDATE" && row.id && jobsRef.current?.some((j) => j.id === row.id);
+          if (known) {
+            // the change itself is in the message, no need to load the whole queue again
+            if (loading.current) void load(); // …unless an older copy is on its way
+            setJobs((js) => js && js.map((j) => (j.id === row.id ? { ...j, ...row, total: Number(row.total ?? j.total), ...waiting.current.get(j.id) } : j)));
+          } else {
+            clearTimeout(timer);
+            timer = setTimeout(load, 250); // a new order: many at once are loaded together
+          }
+        }
+      )
       .subscribe();
-    const poll = setInterval(load, 20000); // safety net if realtime drops
+    const poll = setInterval(load, 30000); // safety net if the live connection drops
+    const onVis = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       clearInterval(poll);
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
       sb.removeChannel(channel);
     };
   }, [load, shop.id]);
+
+  /** Shows the change at once, saves it behind the scenes, and puts it back with a message if saving fails. */
+  const change = useCallback(
+    async (job: Job, patch: Partial<Order>, save: () => Promise<void>) => {
+      waiting.current.set(job.id, { ...waiting.current.get(job.id), ...patch });
+      setProblem("");
+      setJobs((js) => js && js.map((j) => (j.id === job.id ? { ...j, ...patch } : j)));
+      const settle = () => {
+        // drop only this tap; another one on the same order may still be on its way
+        const rest = { ...waiting.current.get(job.id) } as Record<string, unknown>;
+        for (const [k, v] of Object.entries(patch)) if (rest[k] === v) delete rest[k];
+        if (Object.keys(rest).length) waiting.current.set(job.id, rest as Partial<Order>);
+        else waiting.current.delete(job.id);
+      };
+      try {
+        await save();
+        settle();
+      } catch (e) {
+        console.error(e);
+        settle();
+        const undo = Object.fromEntries(Object.keys(patch).map((k) => [k, job[k as keyof Job]]));
+        setJobs((js) => js && js.map((j) => (j.id === job.id ? { ...j, ...undo } : j)));
+        setProblem(`${job.customer_name}'s order wasn't saved, so it's back as it was. ${e instanceof FriendlyError ? e.message : "Check your internet and try again."}`);
+      }
+      void load();
+    },
+    [load]
+  );
 
   const groups = useMemo(() => {
     const j = jobs ?? [];
@@ -138,8 +217,13 @@ export default function QueuePage() {
             title={shop.is_open ? "Shop is open" : "Shop is closed"}
             sub={shop.is_open ? "Customers can see you and order" : "Customers see you as closed"}
             onChange={async (v) => {
-              const { data } = await supabaseBrowser().from("shops").update({ is_open: v }).eq("id", shop.id).select("*").single();
+              setShop({ ...shop, is_open: v });
+              const { data, error } = await supabaseBrowser().from("shops").update({ is_open: v }).eq("id", shop.id).select("*").single();
               if (data) setShop(data);
+              if (error) {
+                setShop(shop);
+                setProblem(`Couldn't ${v ? "open" : "close"} the shop. Check your internet and try again.`);
+              }
             }}
           />
         </div>
@@ -179,6 +263,12 @@ export default function QueuePage() {
         ))}
       </div>
 
+      {problem && (
+        <p role="alert" className="mt-4 rounded-xl bg-[#fef2f2] px-4 py-3 text-sm font-medium text-danger">
+          {problem}
+        </p>
+      )}
+
       {!jobs ? (
         <div className="mt-10 grid place-items-center">
           <Loader2 className="animate-spin text-brand" />
@@ -188,7 +278,7 @@ export default function QueuePage() {
       ) : (
         <div className="mt-4 grid md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
           {groups[tab].map((j, i) => (
-            <JobCard key={j.id} job={j} position={tab === "queue" ? i + 1 : null} onChanged={load} />
+            <JobCard key={j.id} job={j} position={tab === "queue" ? i + 1 : null} onChange={change} />
           ))}
         </div>
       )}
@@ -244,7 +334,10 @@ function documentsOf(items: OrderItem[]) {
   return [...map.values()];
 }
 
-function JobCard({ job, position, onChanged }: { job: Job; position: number | null; onChanged: () => void }) {
+type Change = (job: Job, patch: Partial<Order>, save: () => Promise<void>) => Promise<void>;
+
+/** The same card is only drawn again when its own order changes, so a long queue stays smooth. */
+const JobCard = memo(function JobCard({ job, position, onChange }: { job: Job; position: number | null; onChange: Change }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [printed, setPrinted] = useState<Set<string>>(new Set());
   const [err, setErr] = useState("");
@@ -275,7 +368,6 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
     setErr("");
     try {
       await fn();
-      onChanged();
     } catch (e) {
       console.error(e);
       setErr((e as Error).message || "Something went wrong");
@@ -284,11 +376,31 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
     }
   };
 
-  const download = async (it: OrderItem) => {
-    const { data, error } = await supabaseBrowser().storage.from("jobs").download(it.file_path!);
-    if (error || !data) throw new Error(`Couldn't open “${it.file_name}”. The file may have been deleted.`);
-    return data;
+  const mark = (patch: Partial<Order>) => onChange(job, patch, () => update(patch));
+  const gotMoney = () => mark({ payment_status: "paid", paid_at: new Date().toISOString() });
+  const nowPrinting = () => {
+    if (job.status === "queued") void mark({ status: "printing", printed_at: new Date().toISOString() });
   };
+  const callServer = async (what: "complete" | "cancel") => {
+    const res = await fetch(`/api/owner/orders/${job.id}/${what}`, { method: "POST" });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new FriendlyError(j.error || "Please try again.");
+  };
+
+  // Paid and near the front: fetch the files now, so PRINT opens straight away
+  const getReady = active && paid && !filesGone && position != null && position <= 3;
+  const files = job.items.filter((i) => i.kind === "file" && i.file_path);
+  const paths = files.map((f) => f.file_path).join("|");
+  useEffect(() => {
+    if (!getReady) return;
+    void loadPdfTools();
+    for (const f of files) openFile(f).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [getReady, paths]);
+  const over = job.status === "completed" || job.status === "cancelled";
+  useEffect(() => {
+    if (over) for (const p of paths.split("|")) fileCache.delete(p);
+  }, [over, paths]);
 
   /** Everything in the customer's order for a colour printer. B/W pages are turned grey. */
   const printInOrder = () =>
@@ -298,7 +410,7 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
         const pagesOf = (it: OrderItem) => parsePageRange(it.page_range ?? "", it.page_count ?? 0) ?? [];
         const all = d.length === 1 ? pagesOf(d[0]) : d.flatMap(pagesOf).sort((a, b) => a - b);
         parts.push({
-          bytes: await (await download(d[0])).arrayBuffer(),
+          bytes: await openFile(d[0]),
           pages: all,
           copies: d[0].copies,
           duplex: d[0].duplex,
@@ -308,23 +420,25 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
       // same number of copies everywhere → print whole sets: 1,2,3 then 1,2,3
       const n = parts[0].copies;
       const sets = parts.every((p) => p.copies === n) ? Array.from({ length: n }, () => parts.map((p) => ({ ...p, copies: 1 }))).flat() : parts;
+      const { buildPrintPdf, printPdfBytes } = await loadPdfTools();
       printPdfBytes(await buildPrintPdf(sets));
       setPrinted(new Set(batches.map((b) => b.label)));
-      if (job.status === "queued") await update({ status: "printing", printed_at: new Date().toISOString() });
+      nowPrinting();
     });
 
   const print = (b: ReturnType<typeof batchesOf>[number]) =>
     act("print-" + b.label, async () => {
       const parts: PrintPart[] = [];
-      for (const it of b.items) {
-        const data = await download(it);
+      const bytes = await Promise.all(b.items.map(openFile));
+      for (const [i, it] of b.items.entries()) {
         const pages = parsePageRange(it.page_range ?? "", it.page_count ?? 0) ?? [];
-        parts.push({ bytes: await data.arrayBuffer(), pages, copies: it.copies, duplex: it.duplex });
+        parts.push({ bytes: bytes[i], pages, copies: it.copies, duplex: it.duplex });
       }
+      const { buildPrintPdf, printPdfBytes } = await loadPdfTools();
       const pdf = await buildPrintPdf(parts);
       printPdfBytes(pdf);
       setPrinted((s) => new Set(s).add(b.label));
-      if (job.status === "queued") await update({ status: "printing", printed_at: new Date().toISOString() });
+      nowPrinting();
     });
 
   const allPrinted = batches.every((b) => printed.has(b.label)) || job.status === "printing";
@@ -383,9 +497,9 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
           <button
             className="btn-dark w-full mt-2"
             disabled={!!busy}
-            onClick={() => act("paid", () => update({ payment_status: "paid", paid_at: new Date().toISOString() }))}
+            onClick={gotMoney}
           >
-            {busy === "paid" ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />} Got{" "}
+            <CheckCircle2 size={16} /> Got{" "}
             {rupees(job.total)} {isUpi ? "on UPI" : "cash"} · unlock PRINT
           </button>
         </div>
@@ -494,7 +608,7 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
             <button
               className="btn-ghost h-10 text-sm"
               disabled={!!busy}
-              onClick={() => act("paid", () => update({ payment_status: "paid", paid_at: new Date().toISOString() }))}
+              onClick={gotMoney}
             >
               <CheckCircle2 size={16} /> Got {rupees(job.total)}
             </button>
@@ -503,7 +617,7 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
             <button
               className={`${allPrinted ? "btn-dark" : "btn-ghost"} h-10 text-sm`}
               disabled={!!busy}
-              onClick={() => act("ready", () => update({ status: "ready", ready_at: new Date().toISOString() }))}
+              onClick={() => mark({ status: "ready", ready_at: new Date().toISOString() })}
             >
               <BellRing size={16} /> Mark ready
             </button>
@@ -512,33 +626,28 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
             <button
               className="btn-primary h-10 text-sm flex-1"
               disabled={!!busy}
-              onClick={() =>
-                act("done", async () => {
-                  if (!paid && !confirm(`Collect ${rupees(job.total)} from ${job.customer_name}. Mark as paid and handed over?`)) return;
-                  const res = await fetch(`/api/owner/orders/${job.id}/complete`, { method: "POST" });
-                  const j = await res.json().catch(() => ({}));
-                  if (!res.ok) throw new Error(j.error || "Couldn't complete");
-                })
-              }
+              onClick={() => {
+                if (!paid && !confirm(`Collect ${rupees(job.total)} from ${job.customer_name}. Mark as paid and handed over?`)) return;
+                const at = new Date().toISOString();
+                void onChange(job, { status: "completed", completed_at: at, ...(paid ? {} : { payment_status: "paid", paid_at: at }) }, () => callServer("complete"));
+              }}
             >
-              {busy === "done" ? <Loader2 size={16} className="animate-spin" /> : <PackageCheck size={16} />} Handed over to {job.customer_name}
+              <PackageCheck size={16} /> Handed over to {job.customer_name}
             </button>
           )}
           <button
             className="h-10 px-3 text-sm text-muted hover:text-danger ml-auto"
             disabled={!!busy}
-            onClick={() =>
-              act("cancel", async () => {
-                const online = job.payment_method === "online" && paid;
-                const msg = online
-                  ? `Cancel ${job.customer_name}'s order? ${rupees(job.total)} will be refunded to them automatically.`
-                  : `Cancel ${job.customer_name}'s order?${paid ? `\nRemember to return ${rupees(job.total)}.` : ""}`;
-                if (!confirm(msg)) return;
-                const res = await fetch(`/api/owner/orders/${job.id}/cancel`, { method: "POST" });
-                const j = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(j.error || "Couldn't cancel");
-              })
-            }
+            onClick={() => {
+              const online = job.payment_method === "online" && paid;
+              const msg = online
+                ? `Cancel ${job.customer_name}'s order? ${rupees(job.total)} will be refunded to them automatically.`
+                : `Cancel ${job.customer_name}'s order?${paid ? `\nRemember to return ${rupees(job.total)}.` : ""}`;
+              if (!confirm(msg)) return;
+              // a refund has to really happen before we say it's done
+              if (online) void act("cancel", () => callServer("cancel"));
+              else void onChange(job, { status: "cancelled" }, () => callServer("cancel"));
+            }}
           >
             <XCircle size={16} className="inline mr-1" />
             Cancel
@@ -558,7 +667,7 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
       )}
     </article>
   );
-}
+});
 
 function PayBadge({ job }: { job: Job }) {
   if (job.payment_status === "refunded") return <span className="pill bg-slate-100 text-muted mt-1">Refunded</span>;

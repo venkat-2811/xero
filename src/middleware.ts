@@ -18,8 +18,16 @@ export async function middleware(request: NextRequest) {
       },
     }
   );
-  await supabase.auth.getUser();
+  // Checks the login's signature right here instead of asking Supabase on every page, and renews it when it's
+  // about to expire. Admin pages do the strict check themselves (requireAdmin).
+  await supabase.auth.getClaims();
   return response;
 }
 
-export const config = { matcher: ["/owner/:path*", "/admin/:path*"] };
+// Skip pages the browser is only preparing in advance
+export const config = {
+  matcher: [
+    { source: "/owner/:path*", missing: [{ type: "header", key: "next-router-prefetch" }] },
+    { source: "/admin/:path*", missing: [{ type: "header", key: "next-router-prefetch" }] },
+  ],
+};

@@ -16,13 +16,14 @@ const FILTERS = [
 
 export default async function AdminBills({ searchParams }: { searchParams: Promise<{ f?: string }> }) {
   const f = (await searchParams).f ?? "open";
-  const data = await loadAdminData({ since: null });
+  const data = await loadAdminData();
   const now = Date.now();
   const isLate = (i: (typeof data.invoices)[number]) => i.status === "open" && !!i.due_at && new Date(i.due_at).getTime() < now;
   const list = data.invoices.filter((i) =>
     f === "all" ? true : f === "overdue" ? isLate(i) : i.status === f
   );
-  const shopName = (id: string) => data.shops.find((s) => s.id === id)?.name ?? "—";
+  const names = new Map(data.shops.map((s) => [s.id, s.name]));
+  const shopName = (id: string) => names.get(id) ?? "—";
   const sum = (xs: typeof data.invoices) => round2(xs.reduce((a, i) => a + i.amount, 0));
   const monthStart = new Date(Date.now() - 30 * 86400000).toISOString();
 
@@ -31,7 +32,7 @@ export default async function AdminBills({ searchParams }: { searchParams: Promi
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Bills</h1>
-          <p className="text-sm text-muted">5% bills go out every Monday, ₹999 bills on the 1st. Shops get 3 days to pay.</p>
+          <p className="text-sm text-muted">5% bills go out every Monday, ₹1,999 bills on the 1st. Shops get 3 days to pay.</p>
         </div>
         <form action={runBilling}>
           <button className="btn-ghost h-9 text-sm">Run billing now</button>

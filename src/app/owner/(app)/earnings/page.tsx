@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CreditCard, Download, FileText, Loader2, Search, Store, Wallet } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
+import { fetchAll } from "@/lib/parallel";
 import { rupees, round2 } from "@/lib/pricing";
 import type { Order } from "@/lib/types";
 import { useShop } from "../OwnerContext";
@@ -52,41 +53,43 @@ export default function EarningsPage() {
     }
   }, [range, from, to, today]);
 
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++asked.current;
     const sb = supabaseBrowser();
-    const { data: orders } = await sb
-      .from("orders")
-      .select("*")
-      .eq("shop_id", shop.id)
-      .in("payment_status", ["paid", "refunded"])
-      .gte("paid_at", `${start}T00:00:00+05:30`)
-      .lt("paid_at", `${addDays(end, 1)}T00:00:00+05:30`)
-      .order("paid_at", { ascending: false })
-      .limit(2000);
-    const list = (orders ?? []) as Order[];
-    const ids = list.map((o) => o.id);
-    const items: { order_id: string; kind: string; printed_pages: number | null; copies: number; service_name: string | null; qty: number }[] = [];
-    for (let i = 0; i < ids.length; i += 200) {
-      const { data } = await sb
-        .from("order_items")
-        .select("order_id,kind,printed_pages,copies,service_name,qty")
-        .in("order_id", ids.slice(i, i + 200));
-      items.push(...(data ?? []));
+    type Line = { kind: string; printed_pages: number | null; copies: number; service_name: string | null; qty: number };
+    try {
+      const list = await fetchAll<Order & { order_items: Line[] }>((a, b) =>
+        sb
+          .from("orders")
+          .select("*,order_items(kind,printed_pages,copies,service_name,qty)")
+          .eq("shop_id", shop.id)
+          .in("payment_status", ["paid", "refunded"])
+          .gte("paid_at", `${start}T00:00:00+05:30`)
+          .lt("paid_at", `${addDays(end, 1)}T00:00:00+05:30`)
+          .order("paid_at", { ascending: false })
+          .order("id")
+          .range(a, b)
+      );
+      if (mine !== asked.current) return; // a newer date range was picked meanwhile
+      setRows(
+        list.map(({ order_items: its, ...o }) => {
+          const files = its.filter((x) => x.kind === "file");
+          return {
+            ...o,
+            total: Number(o.total),
+            commission: Number(o.commission),
+            shop_amount: Number(o.shop_amount),
+            files: files.length,
+            pages: files.reduce((a, x) => a + (x.printed_pages ?? 0) * x.copies, 0),
+            services: its.filter((x) => x.kind === "service").map((x) => `${x.service_name} ×${x.qty}`),
+          };
+        })
+      );
+    } catch (e) {
+      console.error(e);
+      if (mine === asked.current) setRows((r) => r ?? []);
     }
-    setRows(
-      list.map((o) => {
-        const its = items.filter((x) => x.order_id === o.id);
-        return {
-          ...o,
-          total: Number(o.total),
-          commission: Number(o.commission),
-          shop_amount: Number(o.shop_amount),
-          files: its.filter((x) => x.kind === "file").length,
-          pages: its.filter((x) => x.kind === "file").reduce((a, x) => a + (x.printed_pages ?? 0) * x.copies, 0),
-          services: its.filter((x) => x.kind === "service").map((x) => `${x.service_name} ×${x.qty}`),
-        };
-      })
-    );
   }, [shop.id, start, end]);
 
   useEffect(() => {

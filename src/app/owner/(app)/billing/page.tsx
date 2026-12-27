@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { CalendarClock, Check, CheckCircle2, ExternalLink, Loader2, Receipt, Sparkles } from "lucide-react";
+import { fetchAll } from "@/lib/parallel";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { rupees, round2 } from "@/lib/pricing";
 import {
@@ -63,32 +64,37 @@ export default function BillingPage() {
     const [p, inv, wk, month] = await Promise.all([
       sb.from("plan_periods").select("shop_id,plan,starts_on").eq("shop_id", shop.id),
       sb.from("invoices").select("*").eq("shop_id", shop.id).order("period_start", { ascending: false }).limit(60),
-      sb
-        .from("orders")
-        .select("commission,payment_method")
-        .eq("shop_id", shop.id)
-        .gte("billable_at", istStart(weekStart))
-        .neq("payment_method", "online"),
-      sb
-        .from("orders")
-        .select("total")
-        .eq("shop_id", shop.id)
-        .gte("billable_at", istStart(addDays(today, -29))),
+      fetchAll<{ commission: number }>((a, b) =>
+        sb
+          .from("orders")
+          .select("commission,payment_method")
+          .eq("shop_id", shop.id)
+          .gte("billable_at", istStart(weekStart))
+          .neq("payment_method", "online")
+          .order("id")
+          .range(a, b)
+      ),
+      fetchAll<{ total: number }>((a, b) =>
+        sb.from("orders").select("total").eq("shop_id", shop.id).gte("billable_at", istStart(addDays(today, -29))).order("id").range(a, b)
+      ),
     ]);
     setPeriods((p.data ?? []) as PlanPeriod[]);
     setInvoices(((inv.data ?? []) as Invoice[]).map((i) => ({ ...i, amount: Number(i.amount), fee: Number(i.fee) })));
     setWeek({
-      fee: round2((wk.data ?? []).reduce((a: number, o: { commission: number }) => a + Number(o.commission), 0)),
-      orders: (wk.data ?? []).length,
+      fee: round2(wk.reduce((a, o) => a + Number(o.commission), 0)),
+      orders: wk.length,
     });
-    setLast30(round2((month.data ?? []).reduce((a: number, o: { total: number }) => a + Number(o.total), 0)));
+    setLast30(round2(month.reduce((a, o) => a + Number(o.total), 0)));
   }, [shop.id, today]);
 
   useEffect(() => {
     const paid = new URLSearchParams(location.search).has("paid");
     setJustPaid(paid);
     // make sure payments made on Razorpay show up even if the webhook is slow
-    fetch("/api/owner/billing/refresh", { method: "POST" }).finally(load);
+    load().catch(console.error);
+    fetch("/api/owner/billing/refresh", { method: "POST" })
+      .then(load)
+      .catch(console.error);
   }, [load]);
 
   if (!periods) {

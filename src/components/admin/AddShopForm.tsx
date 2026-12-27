@@ -65,7 +65,7 @@ export function AddShopForm() {
           <span className="label">Plan after the free week</span>
           <select className="input" {...bind("plan")}>
             <option value="commission">5% of each order</option>
-            <option value="monthly">₹999 per month</option>
+            <option value="monthly">₹1,999 per month</option>
           </select>
         </label>
       </div>

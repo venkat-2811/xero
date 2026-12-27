@@ -1,10 +1,14 @@
 import { Table } from "@/components/admin/ui";
-import { fmtWhen, loadLeads } from "@/lib/admin-data";
+import { fmtWhen, leadsFrom, loadAccounts } from "@/lib/admin-data";
+import { fetchAll } from "@/lib/parallel";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 export default async function AdminAccounts() {
-  const { data: shops } = await supabaseAdmin().from("shops").select("owner_id");
-  const leads = await loadLeads(new Set((shops ?? []).map((s) => s.owner_id)));
+  const [shops, accounts] = await Promise.all([
+    fetchAll<{ owner_id: string }>((a, b) => supabaseAdmin().from("shops").select("owner_id").order("id").range(a, b)),
+    loadAccounts(),
+  ]);
+  const leads = leadsFrom(accounts, new Set(shops.map((s) => s.owner_id)));
   return (
     <div className="space-y-4">
       <div>

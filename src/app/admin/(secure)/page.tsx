@@ -1,24 +1,21 @@
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, Hourglass, MapPinOff, Moon, Plus, Tags, UserX } from "lucide-react";
 import { H, Kpi, Row, Section, StatusPill, Table } from "@/components/admin/ui";
-import { computeShopStats, dailySeries, fmtWhen, loadAdminData, loadLeads } from "@/lib/admin-data";
+import { computeShopStats, dailySeries, fmtWhen, leadsFrom, loadAccounts, loadAdminData } from "@/lib/admin-data";
 import { rupees, round2 } from "@/lib/pricing";
 import { invoiceLabel } from "@/lib/billing-shared";
 
 const DAY = 86400000;
 
 export default async function AdminOverview() {
-  const data = await loadAdminData({ since: null });
+  const [data, accounts] = await Promise.all([loadAdminData({ latest: 15 }), loadAccounts()]);
   const stats = computeShopStats(data);
-  const leads = await loadLeads(new Set(data.shops.map((s) => s.owner_id)));
+  const leads = leadsFrom(accounts, new Set(data.shops.map((s) => s.owner_id)));
+  const n = data.numbers;
   const now = Date.now();
   const ago = (d: number) => new Date(now - d * DAY).toISOString();
   const within = (iso: string | null, d: number) => !!iso && iso >= ago(d);
 
-  const printed = data.orders.filter((o) => o.billable_at && o.payment_status !== "refunded");
-  const count = (d: number) => data.orders.filter((o) => within(o.submitted_at, d)).length;
-  const pages = (d: number) => printed.filter((o) => within(o.billable_at, d)).reduce((a, o) => a + o.pages, 0);
-  const value = (d: number) => round2(printed.filter((o) => within(o.billable_at, d)).reduce((a, o) => a + o.total, 0));
   const paid = (d: number | null) =>
     round2(data.invoices.filter((i) => i.status === "paid" && (d == null || within(i.paid_at, d))).reduce((a, i) => a + i.amount, 0));
   const open = data.invoices.filter((i) => i.status === "open");
@@ -26,9 +23,10 @@ export default async function AdminOverview() {
   const sum = (xs: typeof open) => round2(xs.reduce((a, i) => a + i.amount, 0));
   const unbilled = round2(stats.reduce((a, s) => a + s.unbilledFee, 0));
 
-  const series = dailySeries(data.orders, 30);
+  const series = dailySeries(data, 30);
   const max = Math.max(1, ...series.map((d) => d.orders));
-  const shopName = (id: string) => data.shops.find((s) => s.id === id)?.name ?? "—";
+  const names = new Map(data.shops.map((s) => [s.id, s.name]));
+  const shopName = (id: string) => names.get(id) ?? "—";
   const quiet = stats.filter((s) => !s.lastOrderAt || s.lastOrderAt < ago(7));
   const free = stats.filter((s) => s.freeLeft > 0);
   const past = stats.filter((s) => s.freeLeft === 0);
@@ -53,7 +51,7 @@ export default async function AdminOverview() {
         <Kpi label="Total shops" value={String(data.shops.length)} sub={`${data.shops.filter((s) => within(s.created_at, 7)).length} joined this week`} />
         <Kpi label="Open now" value={String(stats.filter((s) => s.status === "open").length)} />
         <Kpi label="Paused (bill overdue)" value={String(stats.filter((s) => s.status === "paused").length)} warn={late.length > 0} />
-        <Kpi label="On ₹999/month" value={String(stats.filter((s) => s.plan === "monthly").length)} sub="the rest pay 5%" />
+        <Kpi label="On ₹1,999/month" value={String(stats.filter((s) => s.plan === "monthly").length)} sub="the rest pay 5%" />
       </Section>
 
       <Section title="Free plan (first 7 days)">
@@ -64,10 +62,10 @@ export default async function AdminOverview() {
       </Section>
 
       <Section title="Orders & prints">
-        <Kpi label="Orders today" value={String(count(1))} sub={`${count(7)} in 7 days · ${count(30)} in 30 days`} />
-        <Kpi label="Pages printed" value={pages(30).toLocaleString("en-IN")} sub={`last 30 days · ${pages(1)} today`} />
-        <Kpi label="Order value" value={rupees(value(30))} sub={`last 30 days · ${rupees(value(1))} today`} />
-        <Kpi label="In queues right now" value={String(data.orders.filter((o) => ["queued", "printing", "ready"].includes(o.status)).length)} />
+        <Kpi label="Orders today" value={String(n.orders_1)} sub={`${n.orders_7} in 7 days · ${n.orders_30} in 30 days`} />
+        <Kpi label="Pages printed" value={n.pages_30.toLocaleString("en-IN")} sub={`last 30 days · ${n.pages_1} today`} />
+        <Kpi label="Order value" value={rupees(round2(n.value_30))} sub={`last 30 days · ${rupees(round2(n.value_1))} today`} />
+        <Kpi label="In queues right now" value={String(stats.reduce((a, s) => a + s.activeNow, 0))} />
       </Section>
 
       <Section title="Money to Xero">
@@ -172,7 +170,7 @@ export default async function AdminOverview() {
         <div className="card overflow-hidden">
           <Table
             head={["When", "Shop", "Customer", "Pages", "Amount", "Paid by", "Status"]}
-            rows={data.orders.slice(0, 15).map((o) => [
+            rows={data.orders.map((o) => [
               fmtWhen(o.submitted_at),
               <Link key="s" href={`/admin/shops/${o.shop_id}`} className="hover:underline">
                 {shopName(o.shop_id)}

@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import { PDFDocument } from "pdf-lib";
+import { shopTag } from "@/lib/data";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { loadOrderForCustomer, paymentMethodsFor } from "@/lib/server-utils";
 import { createOrder, payoutMode, razorpayKeyId } from "@/lib/razorpay";
 import { findPrintService, finishQty, isFinishing, round2, splitByColor } from "@/lib/pricing";
 import { COMMISSION_PCT, type PaymentMethod } from "@/lib/config";
 import { getPlanPeriods, istDate, isShopPaused, planOn } from "@/lib/billing";
+import { mapLimit } from "@/lib/parallel";
 import type { Paper, Service } from "@/lib/types";
 
 export const maxDuration = 60;
@@ -31,14 +34,22 @@ export async function POST(req: Request) {
   if (!b) return bad("Invalid request");
 
   const order = await loadOrderForCustomer(String(b.orderId ?? ""), String(b.token ?? ""));
+  // The first try went through but the phone lost its connection before hearing back: don't order twice.
+  if (order && order.queue_no && order.status !== "cancelled") {
+    return NextResponse.json({ orderId: order.id, token: b.token, queueNo: order.queue_no });
+  }
   if (!order || order.status !== "draft") return bad("This order has expired. Please try again.", 410);
 
   const db = supabaseAdmin();
-  const { data: shop } = await db.from("shops").select("*").eq("id", order.shop_id).single();
-  const { data: svcRows } = await db.from("services").select("*").eq("shop_id", order.shop_id).eq("is_active", true);
+  const [{ data: shop }, { data: svcRows }, paused, periods] = await Promise.all([
+    db.from("shops").select("*").eq("id", order.shop_id).single(),
+    db.from("services").select("*").eq("shop_id", order.shop_id).eq("is_active", true),
+    isShopPaused(order.shop_id),
+    getPlanPeriods(order.shop_id),
+  ]);
   const services = ((svcRows ?? []) as Service[]).map((s) => ({ ...s, price: Number(s.price) }));
   if (!shop) return bad("Shop not found", 404);
-  if (await isShopPaused(shop.id)) return bad("This shop isn't taking orders on Xero right now. Please ask at the counter.", 403);
+  if (paused) return bad("This shop isn't taking orders on Xero right now. Please ask at the counter.", 403);
 
   const source: "walkin" | "remote" = b.source === "walkin" ? "walkin" : "remote";
   if (source === "remote" && !shop.accepts_remote) return bad("This shop only takes orders inside the shop.");
@@ -71,23 +82,29 @@ export async function POST(req: Request) {
   const finishing: Record<string, unknown>[] = [];
   let position = 0;
 
-  for (const f of files) {
-    if (typeof f.path !== "string" || !f.path.startsWith(prefix) || f.path.includes("..")) return bad("Invalid file.");
+  if (files.some((f) => typeof f.path !== "string" || !f.path.startsWith(prefix) || f.path.includes(".."))) return bad("Invalid file.");
+  // Count the pages ourselves, a few files at a time
+  const counted = await mapLimit(files, 4, async (f): Promise<{ pages: number } | { problem: string }> => {
+    const { data: blob, error } = await db.storage.from("jobs").download(f.path);
+    if (error || !blob) return { problem: `“${f.name}” didn't finish uploading. Please try again.` };
+    try {
+      const doc = await PDFDocument.load(new Uint8Array(await blob.arrayBuffer()), { updateMetadata: false });
+      return { pages: doc.getPageCount() };
+    } catch {
+      return { problem: `“${f.name}” couldn't be read.` };
+    }
+  });
+
+  for (const [n, f] of files.entries()) {
+    const c = counted[n];
+    if ("problem" in c) return bad(c.problem);
+    const pageCount = c.pages;
     const paper: Paper = f.paper === "A3" || f.paper === "Legal" ? f.paper : "A4";
     const colorRange = String(f.color_range ?? "").slice(0, 2000);
     // a sheet can't be half on the colour printer and half on the B/W one
     const duplex = !!f.duplex && !colorRange.trim();
     const copies = Math.min(500, Math.max(1, Math.floor(Number(f.copies) || 1)));
 
-    const { data: blob, error } = await db.storage.from("jobs").download(f.path);
-    if (error || !blob) return bad(`“${f.name}” didn't finish uploading. Please try again.`);
-    let pageCount = 0;
-    try {
-      const doc = await PDFDocument.load(new Uint8Array(await blob.arrayBuffer()));
-      pageCount = doc.getPageCount();
-    } catch {
-      return bad(`“${f.name}” couldn't be read.`);
-    }
     const range = String(f.range ?? "").slice(0, 2000);
     const parts = splitByColor({ color: !!f.color, colorRange, range }, pageCount);
     if (!parts) return bad(`Page numbers for “${f.name}” are invalid (it has ${pageCount} pages).`);
@@ -160,14 +177,21 @@ export async function POST(req: Request) {
   }
 
   const total = round2(items.reduce((a, i) => a + Number(i.amount), 0));
+  // The customer agreed to the total on their screen. If the owner raised a price since then, ask again.
+  if (typeof b.total === "number" && total > b.total + 0.5) {
+    revalidateTag(shopTag(shop.slug));
+    return NextResponse.json({ error: "The shop just changed its prices. Please check the new total and order again.", changed: true }, { status: 409 });
+  }
   if ((payment === "online" || payment === "upi") && total < 1) return bad("Paying by UPI needs a total of at least ₹1. Pick a paid service, or order at the counter.");
-  // Xero's share. Online: deducted automatically. Cash orders: billed weekly on the 5% plan, nothing on ₹999/month.
-  const plan = planOn(await getPlanPeriods(shop.id), istDate());
+  // Xero's share. Online: deducted automatically. Cash orders: billed weekly on the 5% plan, nothing on ₹1,999/month.
+  const plan = planOn(periods, istDate());
   // Nothing at all during the shop's free days.
   const onFree = shop.billing_starts_on > istDate();
   const commission = !onFree && (payment === "online" || plan !== "monthly") ? round2((total * COMMISSION_PCT) / 100) : 0;
   const shopAmount = round2(total - commission);
 
+  // if a later step fails, take these lines out again so a second try doesn't list everything twice
+  const undoItems = () => db.from("order_items").delete().eq("order_id", order.id);
   const { error: itemErr } = await db.from("order_items").insert(items, { defaultToNull: false }); // file and service rows have different columns
   if (itemErr) return bad("Couldn't save your order. Please try again.", 500);
 
@@ -184,7 +208,7 @@ export async function POST(req: Request) {
       razorpayOrderId = rp.id;
     } catch (e) {
       console.error(e);
-      await db.from("order_items").delete().eq("order_id", order.id);
+      await undoItems();
       return bad("Online payment is having trouble. Please try again or pay at the counter.", 502);
     }
   }
@@ -204,7 +228,10 @@ export async function POST(req: Request) {
       note: b.note ? String(b.note).slice(0, 300) : null,
     })
     .eq("id", order.id);
-  if (upErr) return bad("Couldn't save your order. Please try again.", 500);
+  if (upErr) {
+    await undoItems();
+    return bad("Couldn't save your order. Please try again.", 500);
+  }
 
   if (payment === "online") {
     return NextResponse.json({
@@ -221,6 +248,7 @@ export async function POST(req: Request) {
   }
 
   const { data: queueNo, error: qErr } = await db.rpc("assign_queue_number", { p_order: order.id });
+  if (qErr) await undoItems();
   if (qErr) return bad("Couldn't add you to the queue. Please try again.", 500);
   return NextResponse.json({ orderId: order.id, token: b.token, queueNo });
 }

@@ -48,14 +48,14 @@ export default function ShopFinder() {
         setLocState("granted");
       },
       () => setLocState("denied"),
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+      { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 }
     );
   }, []);
 
   useEffect(() => askLocation(), [askLocation]);
 
   useEffect(() => {
-    if (locState === "asking") return;
+    // the list shows straight away; it sorts itself by distance once the phone knows where it is
     const id = ++reqId.current;
     setLoading(true);
     const t = setTimeout(async () => {
@@ -63,8 +63,9 @@ export default function ShopFinder() {
         const sp = new URLSearchParams();
         if (q.trim()) sp.set("q", q.trim());
         if (loc) {
-          sp.set("lat", String(loc.lat));
-          sp.set("lng", String(loc.lng));
+          // about 100 m: enough to sort shops, and we never send the exact spot
+          sp.set("lat", loc.lat.toFixed(3));
+          sp.set("lng", loc.lng.toFixed(3));
         }
         const res = await fetch(`/api/shops?${sp}`);
         const json = await res.json();
@@ -79,7 +80,7 @@ export default function ShopFinder() {
       }
     }, q ? 300 : 0);
     return () => clearTimeout(t);
-  }, [q, loc, locState]);
+  }, [q, loc]);
 
   return (
     <main className="min-h-dvh bg-paper">

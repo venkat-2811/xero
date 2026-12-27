@@ -1,5 +1,7 @@
 "use client";
 
+import "@fontsource/noto-sans-telugu/telugu-400.css";
+import "@fontsource/noto-sans-telugu/telugu-600.css";
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { Copy, Download, Printer, Share2 } from "lucide-react";
@@ -44,7 +46,7 @@ export default function QrPage() {
               {qr && <img src={qr} alt="Shop QR" className="w-[min(62vw,300px)] aspect-square" />}
             </div>
             <p className="mt-4 font-display text-[clamp(20px,4.4vw,30px)] font-bold text-center leading-tight">{shop.name}</p>
-            <p className="mt-1 text-[clamp(13px,2.6vw,17px)] text-ink-2 text-center" style={{ fontFamily: '"Noto Sans Telugu", Inter, sans-serif' }}>
+            <p className="mt-1 text-[clamp(13px,2.6vw,17px)] text-ink-2 text-center" style={{ fontFamily: '"Noto Sans Telugu", var(--font-inter), sans-serif' }}>
               స్కాన్ చేయండి, ప్రింట్ తీసుకోండి · स्कैन करें, प्रिंट लें
             </p>
           </div>

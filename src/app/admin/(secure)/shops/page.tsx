@@ -6,7 +6,7 @@ import { computeShopStats, fmtWhen, loadAdminData, loadOwnerEmails } from "@/lib
 import { PLAN_NAME } from "@/lib/billing-shared";
 
 export default async function AdminShops() {
-  const [data, emails] = await Promise.all([loadAdminData({ since: null }), loadOwnerEmails()]);
+  const [data, emails] = await Promise.all([loadAdminData(), loadOwnerEmails()]);
   const stats = computeShopStats(data);
   return (
     <>

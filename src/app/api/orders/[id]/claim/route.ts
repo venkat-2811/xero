@@ -9,7 +9,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const order = await loadOrderForCustomer(id, b?.token ?? null);
   if (!order) return NextResponse.json({ error: "Order not found" }, { status: 404 });
   if (order.payment_method === "upi" && order.payment_status === "pending") {
-    await supabaseAdmin().from("orders").update({ payment_status: "claimed" }).eq("id", id);
+    const { error } = await supabaseAdmin()
+      .from("orders")
+      .update({ payment_status: "claimed" })
+      .eq("id", id)
+      .eq("payment_status", "pending"); // never undo a payment the shop confirmed a moment ago
+    if (error) return NextResponse.json({ error: "That didn't go through. Please try again." }, { status: 500 });
   }
   return NextResponse.json({ ok: true });
 }

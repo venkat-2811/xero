@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -25,19 +26,24 @@ import {
 } from "lucide-react";
 import { LogoMark } from "@/components/Logo";
 import { Sheet, Stepper } from "@/components/Sheet";
-import { supabaseBrowser } from "@/lib/supabase/browser";
-import { findPrintService, isFinishing, parsePageRange, rupees, round2 } from "@/lib/pricing";
+import { findPrintService, isFinishing, rupees, round2 } from "@/lib/pricing";
 import { MAX_FILE_MB, type PaymentMethod } from "@/lib/config";
 import { payWithRazorpay } from "@/lib/razorpay-client";
 import type { PrintSettings, PublicShop, Service } from "@/lib/types";
-import { FriendlyError, LockedPdfError, idCardToPdf, imagesToPdf, pagesPerSide, readPdf, textToPdf } from "@/lib/pdf-client";
+import { FriendlyError, LockedPdfError } from "@/lib/pdf-errors";
 import { clearSharedFiles, rememberShop, sharedFiles } from "@/lib/share-inbox";
 import { WhatsAppSheet } from "@/components/WhatsAppSheet";
-import { WebImageSheet } from "./WebImageSheet";
 import { FileCard, type PickMode } from "./FileCard";
-import { PagePicker } from "./PagePicker";
-import { PasswordSheet } from "./PasswordSheet";
+import { Draft, filesKey, postJson } from "./draft";
 import { price, priceFile, shortName, type CartFile, type SourceKind } from "./cart";
+
+// Parts most customers don't open are fetched only when needed, so the page itself opens fast
+const loadWebImages = () => import("./WebImageSheet").then((m) => m.WebImageSheet);
+const loadPagePicker = () => import("./PagePicker").then((m) => m.PagePicker);
+const WebImageSheet = dynamic(loadWebImages, { ssr: false });
+const PagePicker = dynamic(loadPagePicker, { ssr: false });
+const PasswordSheet = dynamic(() => import("./PasswordSheet").then((m) => m.PasswordSheet), { ssr: false });
+const pdfTools = () => import("@/lib/pdf-client");
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -70,6 +76,7 @@ export default function OrderBuilder({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [sheet, setSheet] = useState<null | "text" | "web" | "idcard" | "whatsapp" | "checkout">(null);
+  const [webOpened, setWebOpened] = useState(false);
   const [picking, setPicking] = useState<{ id: string; mode: PickMode } | null>(null);
   const [locked, setLocked] = useState<File[]>([]);
   const [together, setTogether] = useState<string[]>([]); // binding for all files as one book
@@ -150,7 +157,7 @@ export default function OrderBuilder({
         const problems: string[] = [];
         for (const p of pdfs) {
           try {
-            const { bytes, pages } = await readPdf(p);
+            const { bytes, pages } = await (await pdfTools()).readPdf(p);
             addFile({ name: p.name, kind: "upload", bytes, pages });
           } catch (e) {
             if (e instanceof LockedPdfError) setLocked((xs) => [...xs, p]);
@@ -158,7 +165,7 @@ export default function OrderBuilder({
           }
         }
         if (images.length) {
-          const { bytes, pages } = await imagesToPdf(images);
+          const { bytes, pages } = await (await pdfTools()).imagesToPdf(images);
           addFile({
             name: images.length === 1 ? images[0].name || "Photo" : `${images.length} photos`,
             kind: "photo",
@@ -190,6 +197,34 @@ export default function OrderBuilder({
       await clearSharedFiles();
     });
   }, [handlePicked, shop.slug, shop.name, walkin]);
+
+  // Once the page has settled, get the PDF tools ready so the first file is quick
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void pdfTools();
+      void loadPagePicker();
+    }, 1500);
+    return () => clearTimeout(t);
+  }, []);
+
+  // Files upload in the background from the moment the customer taps Continue
+  const draft = useRef<Draft | null>(null);
+  const dropDraft = useCallback(() => {
+    draft.current?.discard();
+    draft.current = null;
+  }, []);
+  const startDraft = () => {
+    if (draft.current?.key === filesKey(files)) return draft.current;
+    dropDraft();
+    return (draft.current = new Draft(shop.slug, files));
+  };
+  useEffect(() => {
+    window.addEventListener("pagehide", dropDraft);
+    return () => {
+      window.removeEventListener("pagehide", dropDraft);
+      dropDraft();
+    };
+  }, [dropDraft]);
 
   // Ctrl+V / paste a copied image anywhere on the page
   useEffect(() => {
@@ -309,7 +344,10 @@ export default function OrderBuilder({
           <div className="mt-3 grid grid-cols-3 gap-2">
             <Tile icon={<FileText />} label="Files" sub="PDF, photos" onClick={() => fileInput.current?.click()} />
             <Tile icon={<Camera />} label="Camera" sub="Click a photo" onClick={() => cameraInput.current?.click()} />
-            <Tile icon={<Globe />} label="From web" sub="Search, paste" onClick={() => setSheet("web")} />
+            <Tile icon={<Globe />} label="From web" sub="Search, paste" onClick={() => {
+              setWebOpened(true);
+              setSheet("web");
+            }} />
             <Tile icon={<Type />} label="Type text" sub="Any language" onClick={() => setSheet("text")} />
             <Tile icon={<IdCard />} label="ID card" sub="Front + back" onClick={() => setSheet("idcard")} />
             <Tile
@@ -328,7 +366,7 @@ export default function OrderBuilder({
                     throw new FriendlyError("Allow clipboard access, or long-press the image → Copy image, then try again.");
                   }
                   if (!blobs.length) throw new FriendlyError("No copied image found. Copy an image first, then tap Paste.");
-                  const { bytes, pages } = await imagesToPdf(blobs);
+                  const { bytes, pages } = await (await pdfTools()).imagesToPdf(blobs);
                   addFile({ name: "Pasted image", kind: "web", bytes, pages, preview: URL.createObjectURL(blobs[0]) });
                 })
               }
@@ -499,7 +537,10 @@ export default function OrderBuilder({
             <button
               className="btn-primary btn-lg"
               disabled={invalid || !!busy || blocked || !canPay}
-              onClick={() => setSheet("checkout")}
+              onClick={() => {
+                if (files.length) startDraft();
+                setSheet("checkout");
+              }}
             >
               Continue <ChevronRight size={18} />
             </button>
@@ -512,7 +553,7 @@ export default function OrderBuilder({
         onClose={() => setSheet(null)}
         onAdd={(text, size, bold) =>
           run("Making your page…", async () => {
-            const { bytes, pages } = await textToPdf(text, size, bold);
+            const { bytes, pages } = await (await pdfTools()).textToPdf(text, size, bold);
             const first = text.trim().split("\n")[0].slice(0, 30) || "Typed text";
             addFile({ name: first, kind: "text", bytes, pages });
             setSheet(null);
@@ -525,21 +566,21 @@ export default function OrderBuilder({
         onClose={() => setSheet(null)}
         onAdd={(front, back) =>
           run("Laying out your card…", async () => {
-            const { bytes, pages } = await idCardToPdf(front, back);
+            const { bytes, pages } = await (await pdfTools()).idCardToPdf(front, back);
             addFile({ name: "ID card (front + back)", kind: "idcard", bytes, pages, preview: URL.createObjectURL(front) });
             setSheet(null);
           })
         }
       />
 
-      <WebImageSheet
+      {webOpened && <WebImageSheet
         open={sheet === "web"}
         onClose={() => setSheet(null)}
         onAddImages={async (blobs, name) => {
-          const { bytes, pages } = await imagesToPdf(blobs);
+          const { bytes, pages } = await (await pdfTools()).imagesToPdf(blobs);
           addFile({ name, kind: "web", bytes, pages, preview: URL.createObjectURL(blobs[0]) });
         }}
-      />
+      />}
 
       <WhatsAppSheet open={sheet === "whatsapp"} onClose={() => setSheet(null)} onPickFiles={() => fileInput.current?.click()} />
 
@@ -586,45 +627,32 @@ export default function OrderBuilder({
           ...svcLines.map((l) => ({ label: `${l.svc.name} × ${l.qty}`, amount: l.amount })),
         ]}
         onPlace={async (customer, payment, note, setProgress) => {
-          const sb = supabaseBrowser();
-          setProgress("Starting your order…");
-          // "2 or 4 pages per side" is laid out here, so the shop gets a file that's ready to print
-          const ready: { bytes: Uint8Array; laidOut: boolean }[] = [];
-          for (const f of files) {
-            const n = f.settings.perSide;
-            if (n === 1) ready.push({ bytes: f.bytes, laidOut: false });
-            else {
-              const out = await pagesPerSide(f.bytes, parsePageRange(f.settings.range, f.pages) ?? [], n);
-              if (out.bytes.byteLength > MAX_FILE_MB * 1024 * 1024) throw new FriendlyError(`“${f.name}” gets too big with ${n} pages per side. Choose 1 (normal) for it.`);
-              ready.push({ bytes: out.bytes, laidOut: true });
-            }
-          }
-          const prep = await postJson("/api/orders/prepare", { slug: shop.slug, count: files.length });
-          for (let i = 0; i < files.length; i++) {
-            setProgress(`Uploading ${i + 1} of ${files.length}…`);
-            const up = prep.uploads[i];
-            const { error } = await sb.storage
-              .from("jobs")
-              .uploadToSignedUrl(up.path, up.token, new Blob([ready[i].bytes as BlobPart], { type: "application/pdf" }), {
-                contentType: "application/pdf",
-              });
-            if (error) throw new FriendlyError(`Upload failed for “${files[i].name}”. Check your internet and try again.`);
-          }
+          const mine = startDraft();
+          const show = (p: number) => files.length && setProgress(p < 100 ? `Uploading… ${p}%` : "Saving your order…");
+          mine.onProgress = show;
           setProgress("Saving your order…");
-          const res = await postJson("/api/orders/submit", {
+          if (files.length) show(mine.percent);
+          const prep = await mine.done.catch((e) => {
+            dropDraft(); // the next tap starts fresh
+            throw e;
+          });
+          setProgress("Saving your order…");
+          type Placed = { orderId: string; token: string; razorpay?: Parameters<typeof payWithRazorpay>[2] };
+          const res = await postJson<Placed>("/api/orders/submit", {
             orderId: prep.orderId,
             token: prep.token,
             source: walkin ? "walkin" : "remote",
             payment_method: payment,
             customer,
             note,
+            total,
             files: files.map((f, i) => ({
               path: prep.uploads[i].path,
               name: f.name,
               source_kind: f.kind,
-              range: ready[i].laidOut ? "" : f.settings.range,
+              range: f.settings.perSide > 1 ? "" : f.settings.range,
               color: f.settings.color,
-              color_range: ready[i].laidOut ? "" : f.settings.colorRange,
+              color_range: f.settings.perSide > 1 ? "" : f.settings.colorRange,
               per_side: f.settings.perSide,
               finish: f.settings.finish,
               duplex: f.settings.duplex,
@@ -635,7 +663,12 @@ export default function OrderBuilder({
               ...togetherLines.map((l) => ({ id: l.svc.id, qty: l.qty, all: true })),
               ...svcLines.map((l) => ({ id: l.svc.id, qty: l.qty })),
             ],
+          }).catch((e: FriendlyError) => {
+            if (e.status === 409) router.refresh(); // prices changed: load the new ones, the files stay uploaded
+            else if (e.status) dropDraft();
+            throw e;
           });
+          draft.current = null; // placed: these files now belong to the order
           try {
             const saved = JSON.parse(localStorage.getItem("xero_orders") || "[]");
             saved.unshift({ id: res.orderId, t: res.token, shop: shop.name, at: Date.now() });
@@ -651,13 +684,6 @@ export default function OrderBuilder({
       />
     </main>
   );
-}
-
-async function postJson(url: string, body: unknown) {
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new FriendlyError(json.error || "Something went wrong. Please try again.");
-  return json;
 }
 
 function Tile({ icon, label, sub, onClick }: { icon: React.ReactNode; label: string; sub: string; onClick: () => void }) {
@@ -777,7 +803,7 @@ function CardPick({ label, file, onPick }: { label: string; file: File | null; o
       <span className="grid place-items-center aspect-[85.6/54] rounded-xl border-2 border-dashed border-line bg-paper overflow-hidden hover:border-brand/50">
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={url} alt="" className="size-full object-cover" />
+          <img src={url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
         ) : (
           <span className="flex flex-col items-center text-muted text-xs gap-1">
             <Camera size={22} /> Tap to add

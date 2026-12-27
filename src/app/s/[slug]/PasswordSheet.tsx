@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Loader2, LockKeyhole } from "lucide-react";
 import { Sheet } from "@/components/Sheet";
-import { FriendlyError } from "@/lib/pdf-client";
+import { FriendlyError } from "@/lib/pdf-errors";
 
 /** Opens a password-protected PDF on the customer's own phone. */
 export function PasswordSheet({

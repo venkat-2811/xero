@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import QRCode from "qrcode";
 import { BellRing, Check, CheckCircle2, Clock, CreditCard, Loader2, MapPin, Navigation, Phone, Printer, ShieldCheck, User, XCircle } from "lucide-react";
 import { payWithRazorpay } from "@/lib/razorpay-client";
 import { Logo } from "@/components/Logo";
@@ -25,7 +24,7 @@ type Item = {
   qty: number;
   amount: number;
 };
-type Data = { order: Order; shop: PublicShop; items: Item[]; ahead: number; aheadPrinting: number };
+export type Data = { order: Order; shop: PublicShop; items: Item[]; ahead: number; aheadPrinting: number };
 
 const STEPS = [
   { key: "queued", label: "In queue", icon: Clock },
@@ -34,21 +33,21 @@ const STEPS = [
   { key: "completed", label: "Collected", icon: CheckCircle2 },
 ] as const;
 
-export default function OrderStatus({ id, token }: { id: string; token: string }) {
-  const [data, setData] = useState<Data | null>(null);
+export default function OrderStatus({ id, token, first }: { id: string; token: string; first: Data | null }) {
+  const [data, setData] = useState<Data | null>(first);
   const [error, setError] = useState("");
   const [qr, setQr] = useState("");
-  const [claiming, setClaiming] = useState(false);
   const [paying, setPaying] = useState(false);
   const [payErr, setPayErr] = useState("");
-  const lastStatus = useRef<string | null>(null);
+  const lastStatus = useRef<string | null>(first?.order.status ?? null);
+  const waiting = useRef<Partial<Order> | null>(null); // a tap the server hasn't confirmed yet
 
   const load = useCallback(async () => {
     try {
       const res = await fetch(`/api/orders/${id}?t=${encodeURIComponent(token)}`, { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error);
-      setData(json);
+      setData(waiting.current ? { ...json, order: { ...json.order, ...waiting.current } } : json);
       setError("");
       const st = json.order.status;
       if (lastStatus.current && lastStatus.current !== st && st === "ready") {
@@ -71,16 +70,53 @@ export default function OrderStatus({ id, token }: { id: string; token: string }
     }
   }, [id, token]);
 
+  // Check often when something is about to happen, rarely when it isn't, and stop when the order is over.
+  const st = data?.order.status;
+  const every =
+    st === "completed" || st === "cancelled"
+      ? 0
+      : st === "ready"
+        ? 20000
+        : st === "queued" && data!.ahead > 3
+          ? 12000
+          : 5000;
+  const hasData = !!data;
   useEffect(() => {
-    load();
-    const t = setInterval(() => document.visibilityState === "visible" && load(), 4000);
-    const onVis = () => document.visibilityState === "visible" && load();
+    if (!hasData) load();
+  }, [hasData, load]);
+  useEffect(() => {
+    if (!every) return;
+    const seen = () => document.visibilityState === "visible";
+    const t = setInterval(() => seen() && load(), every);
+    const onVis = () => seen() && load();
     document.addEventListener("visibilitychange", onVis);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [load]);
+  }, [load, every]);
+
+  /** Shows the change at once; puts it back with a message if the server says no. */
+  const tap = async (path: "claim" | "cancel", patch: Partial<Order>) => {
+    const before = data;
+    waiting.current = patch;
+    setPayErr("");
+    setData((d) => d && { ...d, order: { ...d.order, ...patch } });
+    try {
+      const res = await fetch(`/api/orders/${id}/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "That didn't go through. Please try again.");
+      waiting.current = null;
+    } catch (e) {
+      waiting.current = null;
+      setData(before);
+      setPayErr(e instanceof TypeError ? "No internet connection. Please try again." : (e as Error).message);
+    }
+    void load();
+  };
 
   const upiLink =
     data?.shop.upi_id && data.order.payment_method === "upi" && ["pending", "claimed"].includes(data.order.payment_status)
@@ -90,7 +126,7 @@ export default function OrderStatus({ id, token }: { id: string; token: string }
       : null;
 
   useEffect(() => {
-    if (upiLink) QRCode.toDataURL(upiLink, { margin: 1, width: 360 }).then(setQr);
+    if (upiLink) import("qrcode").then((m) => m.default.toDataURL(upiLink, { margin: 1, width: 360 })).then(setQr);
   }, [upiLink]);
 
   if (error && !data) {
@@ -280,31 +316,23 @@ export default function OrderStatus({ id, token }: { id: string; token: string }
                 {qr && (
                   <div className="hidden sm:flex items-center gap-4 rounded-xl border border-line p-3">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={qr} alt="UPI QR" className="size-32" />
+                    <img src={qr} alt="UPI QR" loading="lazy" decoding="async" className="size-32" />
                     <p className="text-sm text-muted">On a computer? Scan this with any UPI app on your phone.</p>
                   </div>
                 )}
                 <p className="text-xs text-muted text-center">Paying to {shop.upi_id}</p>
                 <button
                   className="btn-ghost w-full"
-                  disabled={claiming}
-                  onClick={async () => {
-                    setClaiming(true);
-                    await fetch(`/api/orders/${id}/claim`, {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ token }),
-                    });
-                    await load();
-                    setClaiming(false);
-                  }}
+                  onClick={() => tap("claim", { payment_status: "claimed" })}
                 >
-                  {claiming ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />} I&apos;ve paid
+                  <Check size={16} /> I&apos;ve paid
                 </button>
               </div>
             )}
           </section>
         )}
+
+        {payErr && !awaitingOnline && <p className="rounded-xl bg-[#fef2f2] px-4 py-3 text-sm font-medium text-danger">{payErr}</p>}
 
         {/* Items */}
         <section className="card p-4">
@@ -354,15 +382,7 @@ export default function OrderStatus({ id, token }: { id: string; token: string }
           {(order.status === "queued" || awaitingOnline) && order.payment_status === "pending" && (
             <button
               className="mt-3 w-full text-sm text-muted underline underline-offset-2"
-              onClick={async () => {
-                if (!confirm("Cancel this order?")) return;
-                await fetch(`/api/orders/${id}/cancel`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ token }),
-                });
-                load();
-              }}
+              onClick={() => confirm("Cancel this order?") && tap("cancel", { status: "cancelled" })}
             >
               Cancel order
             </button>

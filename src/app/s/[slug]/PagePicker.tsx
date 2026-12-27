@@ -249,7 +249,7 @@ function Thumb({
     >
       {src ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" className={`size-full object-contain ${colour && !on ? "grayscale" : ""}`} />
+        <img src={src} alt="" loading="lazy" decoding="async" className={`size-full object-contain ${colour && !on ? "grayscale" : ""}`} />
       ) : (
         <span className="grid place-items-center size-full text-muted">{failed ? <span className="text-xl font-bold">{page + 1}</span> : <Loader2 size={18} className="animate-spin" />}</span>
       )}

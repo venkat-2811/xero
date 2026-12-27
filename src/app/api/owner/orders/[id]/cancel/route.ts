@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { deleteOrderFiles } from "@/lib/server-utils";
@@ -33,6 +33,6 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
       ...(refunded ? { payment_status: "refunded", refunded_at: new Date().toISOString() } : {}),
     })
     .eq("id", id);
-  await deleteOrderFiles(order);
+  after(() => deleteOrderFiles(order)); // retried by the nightly cleanup if it fails
   return NextResponse.json({ ok: true, refunded });
 }

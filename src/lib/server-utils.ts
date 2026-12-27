@@ -10,6 +10,7 @@ import {
   razorpayConfigured,
   refundPayment,
 } from "./razorpay";
+import { mapLimit } from "./parallel";
 import type { PaymentMethod } from "./config";
 
 export const newToken = () => randomBytes(18).toString("hex");
@@ -65,14 +66,39 @@ export async function markOnlinePaid(orderId: string, paymentId: string) {
 }
 
 /** Deletes every stored file of an order and stamps files_deleted_at. */
-export async function deleteOrderFiles(order: { id: string; shop_id: string }) {
+export const deleteOrderFiles = (order: { id: string; shop_id: string }) => deleteFilesOf([order]);
+
+/**
+ * Deletes the stored files of many orders together. An order is only stamped as "files deleted" once
+ * they are really gone; anything that fails is picked up again by the nightly cleanup.
+ */
+export async function deleteFilesOf(orders: { id: string; shop_id: string }[]) {
   const db = supabaseAdmin();
-  const folder = `${order.shop_id}/${order.id}`;
-  const { data: list } = await db.storage.from("jobs").list(folder, { limit: 1000 });
-  if (list?.length) {
-    await db.storage.from("jobs").remove(list.map((f) => `${folder}/${f.name}`));
+  const bucket = db.storage.from("jobs");
+  const found = await mapLimit(orders, 10, async (o) => {
+    const folder = `${o.shop_id}/${o.id}`;
+    const { data, error } = await bucket.list(folder, { limit: 1000 });
+    return { id: o.id, ok: !error, paths: (data ?? []).map((f) => `${folder}/${f.name}`) };
+  });
+  const gone: string[] = [];
+  // whole orders per batch, so a failed batch never leaves a half-deleted order marked as done
+  for (let i = 0; i < found.length; i += 50) {
+    const part = found.slice(i, i + 50).filter((f) => f.ok);
+    const paths = part.flatMap((f) => f.paths);
+    if (paths.length) {
+      const { error } = await bucket.remove(paths);
+      if (error) {
+        console.error("file delete failed", error);
+        continue;
+      }
+    }
+    gone.push(...part.map((f) => f.id));
   }
-  await db.from("orders").update({ files_deleted_at: new Date().toISOString() }).eq("id", order.id);
+  const now = new Date().toISOString();
+  for (let i = 0; i < gone.length; i += 200) {
+    await db.from("orders").update({ files_deleted_at: now }).in("id", gone.slice(i, i + 200));
+  }
+  return gone;
 }
 
 /**

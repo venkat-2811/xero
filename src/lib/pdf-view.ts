@@ -5,7 +5,7 @@
 
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PDFDocument } from "pdf-lib";
-import { FriendlyError } from "./pdf-client";
+import { FriendlyError } from "./pdf-errors";
 
 const WORKER = "/pdf.worker-4.10.38.min.mjs"; // copied from node_modules/pdfjs-dist, keep the versions equal
 

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { deleteOrderFiles, loadOrderForCustomer } from "@/lib/server-utils";
 
@@ -12,6 +12,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: "This order can't be cancelled now. Please talk to the shop." }, { status: 409 });
   }
   await supabaseAdmin().from("orders").update({ status: "cancelled" }).eq("id", id);
-  await deleteOrderFiles(order);
+  after(() => deleteOrderFiles(order)); // retried by the nightly cleanup if it fails
   return NextResponse.json({ ok: true });
 }

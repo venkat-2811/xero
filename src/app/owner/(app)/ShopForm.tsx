@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { CheckCircle2, Loader2, LocateFixed } from "lucide-react";
+import { shopChanged } from "@/lib/owner-changed";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import type { Shop } from "@/lib/types";
 import { COMMISSION_PCT, FREE_DAYS, MONTHLY_PLAN_PRICE, PLAN_BREAK_EVEN, type Plan } from "@/lib/config";
@@ -125,6 +126,7 @@ export function ShopForm({
     setBusy(false);
     if (res.error) return setErr("Couldn't save. " + res.error.message);
     setSaved(true);
+    shopChanged();
     onSaved(res.data as Shop);
   };
 

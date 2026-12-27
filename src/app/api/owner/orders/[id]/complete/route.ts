@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { deleteOrderFiles, payShopForOrder } from "@/lib/server-utils";
@@ -15,7 +15,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
 
   const now = new Date().toISOString();
   const db = supabaseAdmin();
-  await db
+  const { error } = await db
     .from("orders")
     .update({
       status: "completed",
@@ -23,7 +23,11 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
       ...(order.payment_status === "paid" ? {} : { payment_status: "paid", paid_at: now }),
     })
     .eq("id", id);
-  await deleteOrderFiles(order);
-  await payShopForOrder(id);
+  if (error) return NextResponse.json({ error: "Couldn't save. Please try again." }, { status: 500 });
+  // the owner doesn't wait for this part; the nightly cleanup retries it if anything fails
+  after(async () => {
+    await deleteOrderFiles(order);
+    await payShopForOrder(id);
+  });
   return NextResponse.json({ ok: true });
 }

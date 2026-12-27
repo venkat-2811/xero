@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink, MapPin, Phone } from "lucide-react";
 import { Kpi, StatusPill, Table } from "@/components/admin/ui";
-import { computeShopStats, dailySeries, fmtWhen, loadAdminData, loadOwnerEmails } from "@/lib/admin-data";
+import { computeShopStats, dailySeries, fmtWhen, loadAdminData, loadOwner } from "@/lib/admin-data";
 import { fmtDate, invoiceLabel, PLAN_NAME } from "@/lib/billing-shared";
 import { rupees } from "@/lib/pricing";
 import { directionsUrl } from "@/lib/geo";
@@ -12,16 +12,14 @@ import { LoginLink } from "@/components/admin/LoginLink";
 export default async function AdminShop({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const data = await loadAdminData({ since: null, shopId: id });
+  const data = await loadAdminData({ shopId: id, latest: 200 });
   const s = computeShopStats(data)[0];
   if (!s) notFound();
   const shop = s.shop;
-  const owner = (await loadOwnerEmails()).get(shop.owner_id);
-  const series = dailySeries(data.orders, 30);
+  const owner = await loadOwner(shop.owner_id);
+  const series = dailySeries(data, 30);
   const maxDay = Math.max(1, ...series.map((d) => d.orders));
   const rangeLabel = "all time";
-  const cash = data.orders.filter((o) => o.payment_method === "counter" && o.billable_at);
-  const online = data.orders.filter((o) => o.payment_method === "online" && o.billable_at);
 
   return (
     <div className="space-y-5">
@@ -87,11 +85,11 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
       <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Kpi dark label="Paid to Xero (all time)" value={rupees(s.paidToXero)} sub={`${rupees(s.billed)} billed in total`} />
         <Kpi label="Pending" value={rupees(s.pending)} sub={s.overdue ? `${rupees(s.overdue)} overdue` : "nothing overdue"} warn={s.overdue > 0} />
-        <Kpi label="Fee this week (not billed)" value={rupees(s.unbilledFee)} sub={s.plan === "monthly" ? "on ₹999/month" : "billed next Monday"} />
+        <Kpi label="Fee this week (not billed)" value={rupees(s.unbilledFee)} sub={s.plan === "monthly" ? "on ₹1,999/month" : "billed next Monday"} />
         <Kpi label="Order value" value={rupees(s.orderValue)} sub={`printed, ${rangeLabel}`} />
         <Kpi label="Orders" value={String(s.orders)} sub={`${s.printedOrders} printed · ${s.cancelled} cancelled`} />
         <Kpi label="Pages printed" value={s.pages.toLocaleString("en-IN")} sub={rangeLabel} />
-        <Kpi label="Cash vs online" value={`${cash.length} / ${online.length}`} sub="printed orders" />
+        <Kpi label="Cash vs online" value={`${s.cashOrders} / ${s.onlineOrders}`} sub="printed orders" />
         <Kpi label="In queue now" value={String(s.activeNow)} sub={`last order ${fmtWhen(s.lastOrderAt)}`} />
       </section>
 
@@ -171,7 +169,7 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
         <h2 className="p-4 text-sm font-semibold text-ink-2">Orders · {rangeLabel}</h2>
         <Table
           head={["When", "Customer", "Phone", "What", "Amount", "Xero fee", "Paid by", "Status"]}
-          rows={data.orders.slice(0, 200).map((o) => [
+          rows={data.orders.map((o) => [
             fmtWhen(o.submitted_at),
             o.customer_name ?? "—",
             o.customer_phone ?? "—",

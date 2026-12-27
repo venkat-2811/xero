@@ -627,12 +627,12 @@ const JobCard = memo(function JobCard({ job, position, onChange }: { job: Job; p
               className="btn-primary h-10 text-sm flex-1"
               disabled={!!busy}
               onClick={() => {
-                if (!paid && !confirm(`Collect ${rupees(job.total)} from ${job.customer_name}. Mark as paid and handed over?`)) return;
+                if (!paid && !confirm(`Collect ${rupees(job.total)} from ${job.customer_name}. Mark as paid and collected?`)) return;
                 const at = new Date().toISOString();
                 void onChange(job, { status: "completed", completed_at: at, ...(paid ? {} : { payment_status: "paid", paid_at: at }) }, () => callServer("complete"));
               }}
             >
-              <PackageCheck size={16} /> Handed over to {job.customer_name}
+              <PackageCheck size={16} /> COLLECTED
             </button>
           )}
           <button
@@ -656,7 +656,7 @@ const JobCard = memo(function JobCard({ job, position, onChange }: { job: Job; p
       )}
       {(job.status === "completed" || job.status === "cancelled") && (
         <p className="border-t border-line px-4 py-2.5 text-xs text-muted">
-          {job.status === "completed" ? "Handed over" : "Cancelled"}
+          {job.status === "completed" ? "Collected" : "Cancelled"}
           {job.files_deleted_at ? " · files deleted" : ""}
           {job.payout_status === "processed" && ` · ${rupees(job.shop_amount)} sent to your UPI`}
           {(job.payout_status === "queued" || job.payout_status === "processing" || job.payout_status === "pending") &&

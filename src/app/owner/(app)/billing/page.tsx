@@ -330,7 +330,7 @@ export default function BillingPage() {
       </section>
 
       <p className="text-xs text-muted">
-        5% is counted on orders you print (or hand over, for services like lamination) through Xero, including cash orders.
+        5% is counted on orders you print (or mark collected, for services like lamination) through Xero, including cash orders.
         Bills are due {BILL_GRACE_DAYS} days after they&apos;re sent. If a bill isn&apos;t paid, new Xero orders pause until it
         is; orders already in your queue are never affected. {overdue.length > 0 && "Pay above to resume straight away."}
       </p>

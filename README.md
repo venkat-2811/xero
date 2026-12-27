@@ -13,13 +13,13 @@ A Fndora product · Made in Hyderabad.
 
 **Shop owners** (`/owner`)
 - Live queue with sound alerts. Each customer is a card with their own **PRINT** button; files with different printer settings (colour vs B/W, two-sided) get a separate button so you can set the printer correctly.
-- Buttons for Got ₹ (cash/UPI), Mark ready, Handed over (deletes the files and, in payouts mode, sends the shop its money) and Cancel (online payments are refunded automatically)
+- Buttons for Got ₹ (cash/UPI), Mark ready, COLLECTED (deletes the files and, in payouts mode, sends the shop its money) and Cancel (online payments are refunded automatically)
 - **Earnings**: live daily tracker showing what you earned after Xero's fee, total collected, pages printed, payments by hour/day, how customers paid, and every payment (when, who, phone, what, amount, you get). Today / Yesterday / 7 days / This month / any dates, plus CSV export.
 - Services & prices: 14 common services pre-filled; edit any price, switch any off, add your own
 - QR poster (A4, English + Telugu + Hindi), ready to print, plus a share link for orders from home
 - Shop profile: UPI ID, location, timings, open/closed toggle
 
-**Privacy**: Files are stored privately and deleted when the order is handed over or cancelled. A daily cleanup deletes anything older than 24 hours.
+**Privacy**: Files are stored privately and deleted when the order is marked collected or cancelled. A daily cleanup deletes anything older than 24 hours.
 
 **Shop billing (how Xero earns)**: each shop picks a plan at signup and can switch from the 1st of any month:
 - **5% per order**: counted on orders the shop prints (or hands over, for services) through Xero, including cash orders. Billed every Monday for the week before. Bills under ₹100 roll into the next week.
@@ -33,7 +33,7 @@ Bills are sent as Razorpay Payment Links on Xero's own account, which needs the 
 |---|---|---|
 | **Pilot** (no Razorpay keys) | Customer pays the shop's UPI ID or cash. The owner confirms on the card. Xero's 5% shows in Earnings as "due" to settle monthly. | Nothing |
 | **Route** (`XERO_PAYOUT_MODE=route`, recommended) | Customer pays online. Razorpay splits it: 95% settles to the shop's linked account and 5% stays with Xero. | Razorpay account with Route activated, and each shop linked in `/admin` |
-| **Payouts** (`XERO_PAYOUT_MODE=payouts`) | Customer pays online and Xero receives 100%. When the owner presses Handed over, 95% is sent to the shop's UPI ID through RazorpayX. | RazorpayX business account with KYC done and a funded balance |
+| **Payouts** (`XERO_PAYOUT_MODE=payouts`) | Customer pays online and Xero receives 100%. When the owner presses COLLECTED, 95% is sent to the shop's UPI ID through RazorpayX. | RazorpayX business account with KYC done and a funded balance |
 
 Online orders join the queue only after payment. Unpaid ones expire after 2 hours, and a late payment on an expired order is refunded automatically. Shop owners can't change their payout account or the order amounts; the database blocks it. `/admin` (for emails listed in `ADMIN_EMAILS`) links shops to Razorpay, shows today's totals, and retries failed payouts.
 

@@ -59,7 +59,7 @@ export default function Policies() {
           <ul>
             <li>
               <b>Your files</b> are stored privately and can only be opened by the shop you sent them to. They are deleted
-              automatically when the shop hands over your order, or {FILE_RETENTION_HOURS} hours after you place it,
+              automatically when the shop marks your order as collected, or {FILE_RETENTION_HOURS} hours after you place it,
               whichever comes first. Xero staff do not view your files.
             </li>
             <li>

@@ -4,6 +4,7 @@ import { ArrowLeft, ExternalLink, MapPin, Phone } from "lucide-react";
 import { Kpi, StatusPill, Table } from "@/components/admin/ui";
 import { computeShopStats, dailySeries, fmtWhen, loadAdminData, loadOwner } from "@/lib/admin-data";
 import { fmtDate, invoiceLabel, PLAN_NAME } from "@/lib/billing-shared";
+import { supabaseAdmin } from "@/lib/supabase/admin";
 import { rupees } from "@/lib/pricing";
 import { directionsUrl } from "@/lib/geo";
 import { extendFree, linkAccount, settleInvoice } from "@/app/admin/actions";
@@ -16,7 +17,10 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
   const s = computeShopStats(data)[0];
   if (!s) notFound();
   const shop = s.shop;
-  const owner = await loadOwner(shop.owner_id);
+  const [owner, { data: autopay }] = await Promise.all([
+    loadOwner(shop.owner_id),
+    supabaseAdmin().from("subscriptions").select("next_charge,ending").eq("shop_id", id).in("status", ["authenticated", "active", "pending"]).limit(1),
+  ]);
   const series = dailySeries(data, 30);
   const maxDay = Math.max(1, ...series.map((d) => d.orders));
   const rangeLabel = "all time";
@@ -75,10 +79,16 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
             {owner?.lastLogin ? `last logged in ${fmtWhen(owner.lastLogin)}` : "hasn't logged in yet"}
           </p>
         </div>
-        <form action={extendFree}>
-          <input type="hidden" name="shop_id" value={shop.id} />
-          <button className="btn-ghost h-9 text-sm">Give 7 more free days</button>
-        </form>
+        {autopay?.length ? (
+          <span className="pill bg-mint text-brand-dark">
+            Autopay {autopay[0].ending ? "ending" : `on · next ${fmtWhen(autopay[0].next_charge)}`}
+          </span>
+        ) : (
+          <form action={extendFree}>
+            <input type="hidden" name="shop_id" value={shop.id} />
+            <button className="btn-ghost h-9 text-sm">Give 7 more free days</button>
+          </form>
+        )}
         <LoginLink shopId={shop.id} phone={shop.phone} shopName={shop.name} ownerName={shop.owner_name} />
       </section>
 

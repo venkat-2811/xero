@@ -26,6 +26,7 @@ import {
   PLAN_NAME,
   type PlanPeriod,
 } from "@/lib/billing-shared";
+import { Autopay } from "./Autopay";
 import { useOwner, useShop } from "../OwnerContext";
 
 export type Invoice = {
@@ -44,6 +45,7 @@ export type Invoice = {
   paid_at: string | null;
   note: string | null;
   rolled_into: string | null;
+  razorpay_subscription_id: string | null;
   created_at: string;
 };
 
@@ -222,7 +224,7 @@ export default function BillingPage() {
                   <p className="mt-1 text-sm text-ink-2">
                     {p === "commission"
                       ? `Pay only when you print. Billed every Monday. Bills under ₹${MIN_BILL_AMOUNT} roll into the next week.`
-                      : "One fixed price, unlimited orders. Billed on the 1st for the month before."}
+                      : "One fixed price, unlimited orders. Pay by autopay, or by a bill on the 1st for the month before."}
                   </p>
                 </div>
                 {isCurrent && (
@@ -256,6 +258,7 @@ export default function BillingPage() {
         })}
       </section>
       {msg && <p className="text-sm text-brand-dark">{msg}</p>}
+      {(pending?.plan ?? current) === "monthly" && <Autopay shopId={shop.id} onChanged={load} />}
       <p className="text-xs text-muted -mt-2">
         Plan changes start on the 1st of next month (straight away during your free plan, or if you haven&apos;t printed any Xero orders yet).
       </p>

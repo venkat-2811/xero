@@ -10,6 +10,7 @@ import { freeDaysLeft, fmtDate, istDate } from "@/lib/billing-shared";
 import { Logo } from "@/components/Logo";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { PlanReminder, TrialLocked } from "./TrialGate";
+import type { Plan } from "@/lib/config";
 import type { Shop } from "@/lib/types";
 
 type Ctx = {
@@ -138,6 +139,10 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
     }, 60_000);
     return () => clearInterval(t);
   }, [locked, shopId, reloadShop]);
+  const chosen = (plan: Plan) => {
+    planChosen();
+    if (plan === "monthly") router.push("/owner/billing"); // autopay can be set up there
+  };
   const showLock = locked && !(path === "/owner" && waitingOrders > 0);
 
   // Unpaid Xero bill → banner on every owner page
@@ -236,9 +241,9 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         )}
-        <div className="pb-20 md:pb-0">{showLock ? <TrialLocked waiting={waitingOrders} onChosen={planChosen} /> : children}</div>
+        <div className="pb-20 md:pb-0">{showLock ? <TrialLocked waiting={waitingOrders} onChosen={chosen} /> : children}</div>
         {shop && planReady && undecided && daysLeft > 0 && (
-          <PlanReminder shopId={shop.id} daysLeft={daysLeft} endsOn={shop.billing_starts_on!} onChosen={planChosen} />
+          <PlanReminder shopId={shop.id} daysLeft={daysLeft} endsOn={shop.billing_starts_on!} onChosen={chosen} />
         )}
         {shop && (
           <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-line grid grid-cols-5 pb-[env(safe-area-inset-bottom)] no-print">

@@ -55,3 +55,21 @@ export async function payWithRazorpay(orderId: string, token: string, opts: Chec
     rz.open();
   });
 }
+
+/** Opens the autopay approval window. True when approved, false when the owner closed it. */
+export async function approveAutopay(opts: { key: string; subscription_id: string; prefill?: { name?: string; contact?: string } }): Promise<boolean> {
+  await loadScript();
+  return new Promise((resolve) => {
+    const rz = new window.Razorpay!({
+      key: opts.key,
+      subscription_id: opts.subscription_id,
+      name: "Xero by Fndora",
+      description: "Monthly plan",
+      prefill: opts.prefill,
+      theme: { color: "#16a34a" },
+      handler: () => resolve(true), // our server then checks with Razorpay itself
+      modal: { ondismiss: () => resolve(false), confirm_close: true },
+    });
+    rz.open();
+  });
+}

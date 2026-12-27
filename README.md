@@ -23,7 +23,7 @@ A Fndora product · Made in Hyderabad.
 
 **Shop billing (how Xero earns)**: each shop picks a plan at signup and can switch from the 1st of any month:
 - **5% per order**: counted on orders the shop prints (or marks ready, for services) through Xero, including cash orders. Billed every Monday for the week before. Bills under ₹100 roll into the next week.
-- **₹1,999 per month**: billed on the 1st for the month before, prorated in the first month.
+- **₹1,999 per month**: by autopay (one Razorpay subscription per shop, made from the plan behind `TEMPLATE_SUBSCRIPTION` in `src/lib/autopay.ts`, or `RAZORPAY_PLAN_ID`), or billed on the 1st for the month before, prorated in the first month.
 
 Bills are sent as Razorpay Payment Links on Xero's own account, which needs the `payment_link.paid` webhook. The shop sees the bill on every page with a Pay button. If it isn't paid within 3 days, **new** orders pause until it's paid; orders already in the queue are never affected. In `/admin` you can mark a bill paid by hand or waive it. The fee can't be dodged: the database records when an order is printed and never clears it, and owners can't change amounts or mark payments refunded.
 

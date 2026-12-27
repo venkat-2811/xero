@@ -3,6 +3,7 @@ import { supabaseAdmin } from "./supabase/admin";
 import { createPaymentLink, fetchPaymentLink, razorpayConfigured } from "./razorpay";
 import { BILL_GRACE_DAYS, MIN_BILL_AMOUNT, MONTHLY_PLAN_PRICE, type Plan } from "./config";
 import { round2 } from "./pricing";
+import { liveSubscriptions, syncSubscription } from "./autopay";
 import { fetchAll, mapLimit } from "./parallel";
 
 import {
@@ -36,8 +37,20 @@ export async function generateBills(today = istDate()) {
   const monthStart = firstOfMonth(addDays(firstOfMonth(today), -1));
   const monthEnd = lastOfMonth(monthStart);
 
+  // Autopay first: what it already paid for must not be billed again
+  const unsure = new Set<string>(); // shops whose autopay is retrying, or couldn't be checked: bill them on a later day
+  await mapLimit(await liveSubscriptions(), 5, async (row) => {
+    try {
+      const now = await syncSubscription(row);
+      if (now.status === "pending") unsure.add(row.shop_id);
+    } catch (e) {
+      console.error("autopay check failed", e);
+      if (row.status !== "created") unsure.add(row.shop_id);
+    }
+  });
+
   // Everything for all shops is read once, up front. Nothing below asks the database per shop unless there is a bill to make.
-  const [shops, periods, orders, existing, carried] = await Promise.all([
+  const [shops, periods, orders, existing, carried, autopaid] = await Promise.all([
     fetchAll<ShopRow>((a, b) => db.from("shops").select("id,name,owner_name,phone,billing_starts_on").order("id").range(a, b)),
     fetchAll<PlanPeriod>((a, b) => db.from("plan_periods").select("shop_id,plan,starts_on").order("shop_id").order("starts_on").range(a, b)),
     // orders printed / handed over last week that carry a fee
@@ -58,10 +71,21 @@ export async function generateBills(today = istDate()) {
     fetchAll<Carried>((a, b) =>
       db.from("invoices").select("id,shop_id,amount").eq("status", "carried").is("rolled_into", null).order("id").range(a, b)
     ),
+    fetchAll<{ shop_id: string; period_start: string; period_end: string }>((a, b) =>
+      db
+        .from("invoices")
+        .select("id,shop_id,period_start,period_end")
+        .not("razorpay_subscription_id", "is", null)
+        .eq("status", "paid")
+        .gte("period_end", monthStart)
+        .order("id")
+        .range(a, b)
+    ),
   ]);
   const periodsOf = groupBy(periods, (p) => p.shop_id);
   const ordersOf = groupBy(orders, (o) => o.shop_id);
   const carriedOf = groupBy(carried, (c) => c.shop_id);
+  const autopaidOf = groupBy(autopaid, (i) => i.shop_id);
   const billed = new Set(existing.map((i) => `${i.shop_id} ${i.plan} ${i.period_start}`));
   const monthDays: string[] = [];
   for (let d = monthStart; d <= monthEnd; d = addDays(d, 1)) monthDays.push(d);
@@ -95,8 +119,14 @@ export async function generateBills(today = istDate()) {
     }
 
     // ₹1,999 plan: bill last month, counting only the days the shop was on it
-    const monthlyDays = monthDays.filter((d) => d >= shop.billing_starts_on && planOn(mine, d) === "monthly").length;
-    if (monthlyDays) {
+    const covered = autopaidOf.get(shop.id) ?? [];
+    const monthlyDays = monthDays.filter(
+      (d) =>
+        d >= shop.billing_starts_on &&
+        planOn(mine, d) === "monthly" &&
+        !covered.some((c) => c.period_start <= d && d <= c.period_end)
+    ).length;
+    if (monthlyDays && !unsure.has(shop.id)) {
       await make({
         plan: "monthly",
         period_start: monthStart,

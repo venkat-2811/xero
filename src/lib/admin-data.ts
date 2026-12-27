@@ -87,6 +87,7 @@ export type AInvoice = {
   rolled_into: string | null;
   due_at: string | null;
   razorpay_link_url: string | null;
+  razorpay_subscription_id?: string | null;
   paid_at: string | null;
   note: string | null;
   created_at: string;

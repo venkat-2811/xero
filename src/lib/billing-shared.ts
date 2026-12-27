@@ -43,7 +43,10 @@ export function fmtDate(ymd: string, opts: Intl.DateTimeFormatOptions) {
   return new Date(`${ymd}T12:00:00+05:30`).toLocaleDateString("en-IN", { timeZone: IST, ...opts });
 }
 
-export function invoiceLabel(inv: { plan: Plan; period_start: string; period_end: string }) {
+export function invoiceLabel(inv: { plan: Plan; period_start: string; period_end: string; razorpay_subscription_id?: string | null }) {
+  if (inv.razorpay_subscription_id) {
+    return `Monthly plan, autopay · ${fmtDate(inv.period_start, { day: "numeric", month: "short" })} – ${fmtDate(inv.period_end, { day: "numeric", month: "short" })}`;
+  }
   return inv.plan === "monthly"
     ? `₹${MONTHLY_PLAN_PRICE}/month plan · ${fmtDate(inv.period_start, { month: "long", year: "numeric" })}`
     : `5% fee · ${fmtDate(inv.period_start, { day: "numeric", month: "short" })} – ${fmtDate(inv.period_end, { day: "numeric", month: "short" })}`;

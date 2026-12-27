@@ -151,6 +151,9 @@ export async function extendFree(formData: FormData) {
   const db = supabaseAdmin();
   const { data: shop } = await db.from("shops").select("billing_starts_on").eq("id", id).maybeSingle();
   if (!shop) return;
+  // autopay is already approved with a fixed first charge: the shop would pay during its "free" days
+  const { count } = await db.from("subscriptions").select("id", { count: "exact", head: true }).eq("shop_id", id).in("status", ["authenticated", "active", "pending"]);
+  if (count) return;
   const today = istDate();
   const from = shop.billing_starts_on > today ? shop.billing_starts_on : today;
   await db.from("shops").update({ billing_starts_on: addDays(from, 7) }).eq("id", id);

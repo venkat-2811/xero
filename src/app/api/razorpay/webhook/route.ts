@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { markOnlinePaid, normalisePayoutStatus } from "@/lib/server-utils";
+import { syncById } from "@/lib/autopay";
 import { markInvoicePaid } from "@/lib/billing";
 import { verifyWebhookSignature } from "@/lib/razorpay";
 
 // Backup for when the customer's browser closes before confirming payment.
-// Razorpay Dashboard → Webhooks → URL: https://<your-site>/api/razorpay/webhook, events: payment_link.paid, order.paid
+// Razorpay Dashboard → Webhooks → URL: https://<your-site>/api/razorpay/webhook, events: payment_link.paid, order.paid, subscription.*
 // (payouts mode) RazorpayX Dashboard → Webhooks → same URL, events: payout.processed, payout.reversed, payout.failed
 export async function POST(req: Request) {
   const raw = await req.text();
@@ -37,6 +38,11 @@ export async function POST(req: Request) {
     // This Razorpay account is shared with other Fndora products: only handle Xero's own bills
     const ref = String(link?.reference_id ?? "");
     if (link?.notes?.xero_invoice && /^[0-9a-f-]{36}$/i.test(ref)) await markInvoicePaid(ref, paymentId);
+  }
+  if (typeof evt.event === "string" && evt.event.startsWith("subscription.")) {
+    // A shop's autopay changed. The page and the nightly billing also check, so these events are optional.
+    const id = evt.payload?.subscription?.entity?.id;
+    if (typeof id === "string") await syncById(id);
   }
   if (typeof evt.event === "string" && evt.event.startsWith("payout.")) {
     // RazorpayX: payout.processed / payout.reversed / payout.failed / payout.rejected ...

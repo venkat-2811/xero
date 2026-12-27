@@ -161,3 +161,42 @@ export function createPaymentLink(opts: {
 export function fetchPaymentLink(id: string) {
   return call<{ id: string; status: string; payments?: { payment_id: string }[] | null }>("GET", `/payment_links/${id}`);
 }
+
+/* ---------- Subscriptions (₹/month by autopay) ---------- */
+
+export type RzpSubscription = {
+  id: string;
+  plan_id: string;
+  status: "created" | "authenticated" | "active" | "pending" | "halted" | "cancelled" | "completed" | "expired" | "paused";
+  paid_count: number;
+  charge_at: number | null;
+  current_end: number | null;
+};
+export type RzpInvoice = {
+  id: string;
+  status: string;
+  payment_id: string | null;
+  amount: number;
+  billing_start: number | null;
+  billing_end: number | null;
+  paid_at: number | null;
+};
+
+export const fetchSubscription = (id: string) => call<RzpSubscription>("GET", `/subscriptions/${id}`);
+export const fetchPlan = (id: string) =>
+  call<{ id: string; period: string; interval: number; item: { amount: number; currency: string } }>("GET", `/plans/${id}`);
+export const fetchSubscriptionInvoices = (id: string) =>
+  call<{ items: RzpInvoice[] }>("GET", `/invoices?subscription_id=${id}&count=100`);
+export const cancelSubscription = (id: string, atCycleEnd: boolean) =>
+  call<RzpSubscription>("POST", `/subscriptions/${id}/cancel`, { cancel_at_cycle_end: atCycleEnd });
+
+export function createSubscription(opts: { planId: string; startAt: number | null; shopId: string; shopName: string }) {
+  return call<RzpSubscription>("POST", "/subscriptions", {
+    plan_id: opts.planId,
+    total_count: 50, // months; the shop can turn it off any time
+    quantity: 1,
+    customer_notify: true,
+    ...(opts.startAt ? { start_at: opts.startAt } : {}),
+    notes: { xero_shop: opts.shopId, shop: opts.shopName.slice(0, 100) },
+  });
+}

@@ -49,7 +49,7 @@ export default function SettingsPage() {
       <a href="/owner/billing" className="mt-3 card p-4 flex items-center justify-between text-sm hover:border-ink/20">
         <span>
           <b>Xero plan &amp; bills</b>
-          <span className="block text-muted">5% per order or ₹399/month · see and pay your bills</span>
+          <span className="block text-muted">5% per order or ₹999/month · see and pay your bills</span>
         </span>
         <span className="text-brand font-semibold">Open →</span>
       </a>

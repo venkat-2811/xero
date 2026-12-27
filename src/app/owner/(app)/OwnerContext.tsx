@@ -61,6 +61,20 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [router, reloadShop]);
 
+  // No print price yet → customers can't order, so say it on every owner page
+  const [noPrices, setNoPrices] = useState(false);
+  const shopId = shop?.id;
+  useEffect(() => {
+    if (!shopId || path === "/owner/services") return setNoPrices(false);
+    supabaseBrowser()
+      .from("services")
+      .select("id", { count: "exact", head: true })
+      .eq("shop_id", shopId)
+      .eq("category", "print")
+      .eq("is_active", true)
+      .then(({ count, error }: { count: number | null; error: unknown }) => setNoPrices(!error && count === 0));
+  }, [shopId, path]);
+
   // Unpaid Xero bill → banner on every owner page
   useEffect(() => {
     if (!shop) return;
@@ -136,6 +150,16 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         {bill && path !== "/owner/billing" && <BillBanner bill={bill} />}
+        {noPrices && (
+          <div className="no-print bg-warn-bg text-warn">
+            <div className="mx-auto max-w-6xl px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+              <span className="flex-1 font-medium">Customers can&apos;t order yet. Add your print prices first.</span>
+              <Link href="/owner/services" className="font-semibold underline underline-offset-2">
+                Add prices
+              </Link>
+            </div>
+          </div>
+        )}
         {!bill && shop && path !== "/owner/billing" && <FreeBanner startsOn={shop.billing_starts_on} />}
         <div className="pb-20 md:pb-0">{children}</div>
         {shop && (

@@ -3,7 +3,7 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { firstOfNextMonth, getPlanPeriods, istDate, planOn } from "@/lib/billing";
 
-// Switch between 5% per order and ₹399/month.
+// Switch between 5% per order and ₹999/month.
 // Shops on the free plan, or with no printed orders yet, switch immediately; everyone else from the 1st of next month.
 export async function POST(req: Request) {
   const { plan } = await req.json().catch(() => ({}));

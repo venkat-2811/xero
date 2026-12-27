@@ -27,7 +27,7 @@ export function AddShopForm() {
         </p>
         {state.link ? (
           <>
-            <p className="text-sm text-ink-2">Now send {f.owner_name} the link to choose a password. After that they can set prices and print the QR code.</p>
+            <p className="text-sm text-ink-2">Now send {f.owner_name} the link to choose a password. Then they set their own prices, and customers can start ordering.</p>
             <SendLink link={state.link} phone={f.phone.replace(/\D/g, "").slice(-10)} shopName={f.name} ownerName={f.owner_name} />
           </>
         ) : (
@@ -65,7 +65,7 @@ export function AddShopForm() {
           <span className="label">Plan after the free week</span>
           <select className="input" {...bind("plan")}>
             <option value="commission">5% of each order</option>
-            <option value="monthly">₹399 per month</option>
+            <option value="monthly">₹999 per month</option>
           </select>
         </label>
       </div>

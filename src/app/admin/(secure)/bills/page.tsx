@@ -31,7 +31,7 @@ export default async function AdminBills({ searchParams }: { searchParams: Promi
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Bills</h1>
-          <p className="text-sm text-muted">5% bills go out every Monday, ₹399 bills on the 1st. Shops get 3 days to pay.</p>
+          <p className="text-sm text-muted">5% bills go out every Monday, ₹999 bills on the 1st. Shops get 3 days to pay.</p>
         </div>
         <form action={runBilling}>
           <button className="btn-ghost h-9 text-sm">Run billing now</button>

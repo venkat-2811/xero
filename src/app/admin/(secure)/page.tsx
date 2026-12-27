@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Hourglass, MapPinOff, Moon, Plus, UserX } from "lucide-react";
+import { AlertTriangle, ArrowRight, Hourglass, MapPinOff, Moon, Plus, Tags, UserX } from "lucide-react";
 import { H, Kpi, Row, Section, StatusPill, Table } from "@/components/admin/ui";
 import { computeShopStats, dailySeries, fmtWhen, loadAdminData, loadLeads } from "@/lib/admin-data";
 import { rupees, round2 } from "@/lib/pricing";
@@ -34,6 +34,7 @@ export default async function AdminOverview() {
   const past = stats.filter((s) => s.freeLeft === 0);
   const endingSoon = free.filter((s) => s.freeLeft <= 2);
   const gone = past.filter((s) => !s.lastOrderAt || s.lastOrderAt < ago(7));
+  const noPrices = data.shops.filter((s) => !data.pricedShops.has(s.id));
   const noLocation = data.shops.filter((s) => s.lat == null);
 
   return (
@@ -52,7 +53,7 @@ export default async function AdminOverview() {
         <Kpi label="Total shops" value={String(data.shops.length)} sub={`${data.shops.filter((s) => within(s.created_at, 7)).length} joined this week`} />
         <Kpi label="Open now" value={String(stats.filter((s) => s.status === "open").length)} />
         <Kpi label="Paused (bill overdue)" value={String(stats.filter((s) => s.status === "paused").length)} warn={late.length > 0} />
-        <Kpi label="On ₹399/month" value={String(stats.filter((s) => s.plan === "monthly").length)} sub="the rest pay 5%" />
+        <Kpi label="On ₹999/month" value={String(stats.filter((s) => s.plan === "monthly").length)} sub="the rest pay 5%" />
       </Section>
 
       <Section title="Free plan (first 7 days)">
@@ -97,13 +98,18 @@ export default async function AdminOverview() {
         </div>
       </section>
 
-      {(late.length > 0 || endingSoon.length > 0 || noLocation.length > 0 || quiet.length > 0 || leads.length > 0) && (
+      {(late.length > 0 || noPrices.length > 0 || endingSoon.length > 0 || noLocation.length > 0 || quiet.length > 0 || leads.length > 0) && (
         <section className="card p-4">
           <h2 className="text-sm font-semibold text-ink-2">Needs attention</h2>
           <ul className="mt-2 divide-y divide-line text-sm">
             {late.map((b) => (
               <Row key={b.id} icon={<AlertTriangle size={16} className="text-danger" />} href={`/admin/shops/${b.shop_id}`}>
                 <b>{shopName(b.shop_id)}</b> owes <b>{rupees(b.amount)}</b> ({invoiceLabel(b)}), overdue, so new orders are paused
+              </Row>
+            ))}
+            {noPrices.map((s) => (
+              <Row key={s.id} icon={<Tags size={16} className="text-warn" />} href={`/admin/shops/${s.id}`}>
+                <b>{s.name}</b> hasn&apos;t set print prices, so customers can&apos;t order · call {s.owner_name} ({s.phone})
               </Row>
             ))}
             {endingSoon.map((s) => (

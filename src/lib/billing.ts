@@ -72,7 +72,7 @@ export async function generateBills(today = istDate()) {
       if (id) created.push(id);
     }
 
-    // ₹399 plan: bill last month, counting only the days the shop was on it
+    // ₹999 plan: bill last month, counting only the days the shop was on it
     let monthlyDays = 0;
     for (let d = monthStart; d <= monthEnd; d = addDays(d, 1))
       if (d >= shop.billing_starts_on && planOn(mine, d) === "monthly") monthlyDays++;

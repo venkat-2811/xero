@@ -148,7 +148,11 @@ export async function loadAdminData(opts: { since: string | null; shopId?: strin
     byOrder.set(it.order_id, v);
   }
 
+  const { data: priced } = await db.from("services").select("shop_id").eq("category", "print").eq("is_active", true).limit(20000);
+
   return {
+    /** shops that have set at least one print price */
+    pricedShops: new Set((priced ?? []).map((p) => p.shop_id as string)),
     shops: (shops ?? []) as AShop[],
     orders: orderRows.map((o) => ({
       ...o,

@@ -161,7 +161,7 @@ export async function POST(req: Request) {
 
   const total = round2(items.reduce((a, i) => a + Number(i.amount), 0));
   if ((payment === "online" || payment === "upi") && total < 1) return bad("Paying by UPI needs a total of at least ₹1. Pick a paid service, or order at the counter.");
-  // Xero's share. Online: deducted automatically. Cash orders: billed weekly on the 5% plan, nothing on ₹399/month.
+  // Xero's share. Online: deducted automatically. Cash orders: billed weekly on the 5% plan, nothing on ₹999/month.
   const plan = planOn(await getPlanPeriods(shop.id), istDate());
   // Nothing at all during the shop's free days.
   const onFree = shop.billing_starts_on > istDate();

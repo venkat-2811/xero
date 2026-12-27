@@ -294,6 +294,9 @@ export default function OrderBuilder({
               : "This shop takes orders only inside the shop. Scan the QR on their counter."}
           </Banner>
         )}
+        {!paused && !remoteBlocked && !services.some((s) => s.category === "print") && (
+          <Banner tone="warn">This shop hasn&apos;t added its print prices yet. Please ask at the counter.</Banner>
+        )}
         {!shop.is_open && !remoteBlocked && (
           <Banner tone="warn">
             The shop is closed right now. You can still place your order — it will be printed when they open.

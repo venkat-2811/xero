@@ -87,7 +87,7 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
       <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Kpi dark label="Paid to Xero (all time)" value={rupees(s.paidToXero)} sub={`${rupees(s.billed)} billed in total`} />
         <Kpi label="Pending" value={rupees(s.pending)} sub={s.overdue ? `${rupees(s.overdue)} overdue` : "nothing overdue"} warn={s.overdue > 0} />
-        <Kpi label="Fee this week (not billed)" value={rupees(s.unbilledFee)} sub={s.plan === "monthly" ? "on ₹399/month" : "billed next Monday"} />
+        <Kpi label="Fee this week (not billed)" value={rupees(s.unbilledFee)} sub={s.plan === "monthly" ? "on ₹999/month" : "billed next Monday"} />
         <Kpi label="Order value" value={rupees(s.orderValue)} sub={`printed, ${rangeLabel}`} />
         <Kpi label="Orders" value={String(s.orders)} sub={`${s.printedOrders} printed · ${s.cancelled} cancelled`} />
         <Kpi label="Pages printed" value={s.pages.toLocaleString("en-IN")} sub={rangeLabel} />

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { CheckCircle2, Loader2, LocateFixed } from "lucide-react";
 import { shopChanged } from "@/lib/owner-changed";
+import { cleanPhone } from "@/lib/phone";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import type { Shop } from "@/lib/types";
 import { COMMISSION_PCT, FREE_DAYS, MONTHLY_PLAN_PRICE, PLAN_BREAK_EVEN, type Plan } from "@/lib/config";
@@ -60,6 +61,7 @@ export function ShopForm({
   const [locating, setLocating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [phoneErr, setPhoneErr] = useState("");
   const [saved, setSaved] = useState(false);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => {
     setF((x) => ({ ...x, [k]: v }));
@@ -83,11 +85,22 @@ export function ShopForm({
     );
   };
 
-  const submit = async (e: React.FormEvent) => {
+  const current = f;
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErr("");
-    const phone = f.phone.replace(/\D/g, "").slice(-10);
-    if (phone.length !== 10) return setErr("Enter a 10-digit phone number.");
+    setPhoneErr("");
+    // Take what is really in the boxes: some phones autofill them without telling the page
+    const typed = Object.fromEntries([...new FormData(e.currentTarget)].map(([k, v]) => [k, String(v)])) as Partial<Form>;
+    const f: Form = { ...current, ...typed };
+    setF(f);
+    const phone = cleanPhone(f.phone);
+    if (!phone) {
+      const n = f.phone.replace(/\D/g, "").length;
+      setPhoneErr(f.phone.trim() ? `Enter a 10-digit mobile number${n ? ` (this has ${n} digits)` : ""}.` : "Enter the shop's mobile number.");
+      e.currentTarget.querySelector<HTMLInputElement>("[name=phone]")?.focus();
+      return;
+    }
     const upi = f.upi_id.trim();
     if (upi && !/^[\w.\-]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,64}$/.test(upi)) return setErr("That UPI ID doesn't look right (example: 98xxxxxx@ybl).");
     if (!f.accepts_counter && !upi) return setErr("Turn on cash at the shop, or add your UPI ID so customers can pay you.");
@@ -134,16 +147,19 @@ export function ShopForm({
     <form onSubmit={submit} className="space-y-4">
       <div className="card p-5 space-y-3">
         <h2 className="font-semibold">Shop details</h2>
-        <Field label="Shop name" value={f.name} onChange={(v) => set("name", v)} placeholder="Sai Xerox & Online Services" required />
+        <Field label="Shop name" name="name" value={f.name} onChange={(v) => set("name", v)} placeholder="Sai Xerox & Online Services" required />
         <div className="grid sm:grid-cols-2 gap-3">
-          <Field label="Owner name" value={f.owner_name} onChange={(v) => set("owner_name", v)} required />
-          <Field label="Shop phone" value={f.phone} onChange={(v) => set("phone", v)} inputMode="tel" required />
+          <Field label="Owner name" name="owner_name" value={f.owner_name} onChange={(v) => set("owner_name", v)} required />
+          <Field label="Shop phone" name="phone" value={f.phone} onChange={(v) => {
+              set("phone", v);
+              setPhoneErr("");
+            }} type="tel" autoComplete="tel" placeholder="98xxxxxxxx" error={phoneErr} required />
         </div>
-        <Field label="Address" value={f.address} onChange={(v) => set("address", v)} placeholder="Shop no, street, landmark" required />
+        <Field label="Address" name="address" value={f.address} onChange={(v) => set("address", v)} placeholder="Shop no, street, landmark" required />
         <div className="grid sm:grid-cols-3 gap-3">
-          <Field label="Area" value={f.area} onChange={(v) => set("area", v)} placeholder="Vanasthalipuram" required />
-          <Field label="City" value={f.city} onChange={(v) => set("city", v)} required />
-          <Field label="Timings" value={f.hours} onChange={(v) => set("hours", v)} />
+          <Field label="Area" name="area" value={f.area} onChange={(v) => set("area", v)} placeholder="Vanasthalipuram" required />
+          <Field label="City" name="city" value={f.city} onChange={(v) => set("city", v)} required />
+          <Field label="Timings" name="hours" value={f.hours} onChange={(v) => set("hours", v)} />
         </div>
         <div className="rounded-xl border border-line p-3 flex items-center gap-3">
           <div className="flex-1 text-sm">
@@ -163,7 +179,7 @@ export function ShopForm({
         <h2 className="font-semibold">Getting paid</h2>
         <Field
           label="Your UPI ID (customers pay you directly)"
-          value={f.upi_id}
+          name="upi_id" value={f.upi_id}
           onChange={(v) => set("upi_id", v)}
           placeholder="98xxxxxxxx@ybl"
           autoCapitalize="off"
@@ -222,15 +238,17 @@ function Field({
   label,
   value,
   onChange,
+  error,
   ...rest
-}: { label: string; value: string; onChange: (v: string) => void } & Omit<
+}: { label: string; error?: string; value: string; onChange: (v: string) => void } & Omit<
   React.InputHTMLAttributes<HTMLInputElement>,
   "onChange" | "value"
 >) {
   return (
     <label className="block">
       <span className="label">{label}</span>
-      <input className="input" value={value} onChange={(e) => onChange(e.target.value)} {...rest} />
+      <input className="input" value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={!!error} {...rest} />
+      {error && <span className="mt-1 block text-sm text-danger">{error}</span>}
     </label>
   );
 }

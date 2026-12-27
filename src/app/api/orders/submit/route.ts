@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { revalidateTag } from "next/cache";
+import { cleanPhone } from "@/lib/phone";
 import { shopTag } from "@/lib/data";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { loadOrderForCustomer, paymentMethodsFor } from "@/lib/server-utils";
@@ -54,9 +55,9 @@ export async function POST(req: Request) {
   if (source === "remote" && !shop.accepts_remote) return bad("This shop only takes orders inside the shop.");
 
   const name = String(b.customer?.name ?? "").trim().slice(0, 60);
-  const phone = String(b.customer?.phone ?? "").replace(/\D/g, "").slice(-10);
+  const phone = cleanPhone(String(b.customer?.phone ?? ""));
   if (name.length < 2) return bad("Please enter your name.");
-  if (source === "remote" && phone.length !== 10) return bad("Please enter a 10-digit mobile number.");
+  if (source === "remote" && !phone) return bad("Please enter a 10-digit mobile number.");
 
   const allowed = paymentMethodsFor(shop);
   const payment = b.payment_method as PaymentMethod;

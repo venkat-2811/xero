@@ -27,6 +27,7 @@ import {
 import { LogoMark } from "@/components/Logo";
 import { Sheet, Stepper } from "@/components/Sheet";
 import { findPrintService, isFinishing, rupees, round2 } from "@/lib/pricing";
+import { cleanPhone } from "@/lib/phone";
 import { MAX_FILE_MB, type PaymentMethod } from "@/lib/config";
 import { payWithRazorpay } from "@/lib/razorpay-client";
 import type { PrintSettings, PublicShop, Service } from "@/lib/types";
@@ -878,7 +879,7 @@ function CheckoutSheet({
     } catch {}
   }, []);
 
-  const phoneOk = phone.replace(/\D/g, "").length === 10;
+  const phoneOk = !!cleanPhone(phone);
   const canPlace = !!payment && name.trim().length >= 2 && (walkin ? !phone || phoneOk : phoneOk) && !progress;
 
   return (
@@ -899,7 +900,7 @@ function CheckoutSheet({
             onClick={async () => {
               setErr("");
               try {
-                await onPlace({ name: name.trim(), phone: phone.replace(/\D/g, "") }, payment!, note.trim(), setProgress);
+                await onPlace({ name: name.trim(), phone: cleanPhone(phone) }, payment!, note.trim(), setProgress);
               } catch (e) {
                 setErr(e instanceof Error ? e.message : "Something went wrong.");
                 setProgress(null);
@@ -937,12 +938,13 @@ function CheckoutSheet({
           <input
             id="cp"
             className="input"
-            inputMode="tel"
+            type="tel"
             autoComplete="tel"
             placeholder="10-digit number"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
           />
+          {phone.replace(/\s/g, "").length >= 10 && !phoneOk && <p className="mt-1 text-sm text-danger">Enter a 10-digit mobile number.</p>}
         </div>
 
         <div>

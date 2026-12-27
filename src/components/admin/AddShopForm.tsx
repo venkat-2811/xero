@@ -1,5 +1,6 @@
 "use client";
 
+import { cleanPhone } from "@/lib/phone";
 import Link from "next/link";
 import { useActionState, useState } from "react";
 import { CheckCircle2, Loader2, LocateFixed } from "lucide-react";
@@ -28,7 +29,7 @@ export function AddShopForm() {
         {state.link ? (
           <>
             <p className="text-sm text-ink-2">Now send {f.owner_name} the link to choose a password. Then they set their own prices, and customers can start ordering.</p>
-            <SendLink link={state.link} phone={f.phone.replace(/\D/g, "").slice(-10)} shopName={f.name} ownerName={f.owner_name} />
+            <SendLink link={state.link} phone={cleanPhone(f.phone)} shopName={f.name} ownerName={f.owner_name} />
           </>
         ) : (
           <p className="text-sm text-ink-2">Open the shop and press “New password link” to invite the owner.</p>

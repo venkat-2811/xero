@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cleanPhone } from "@/lib/phone";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { requireAdmin } from "@/lib/admin-data";
 import { ensurePaymentLink, generateBills, markInvoicePaid } from "@/lib/billing";
@@ -63,7 +64,7 @@ export async function addShop(_prev: AddShopResult, form: FormData): Promise<Add
   const name = text("name", 80);
   const owner_name = text("owner_name", 80);
   const email = text("email").toLowerCase();
-  const phone = text("phone").replace(/\D/g, "").slice(-10);
+  const phone = cleanPhone(text("phone"));
   const address = text("address", 200);
   const area = text("area", 80);
   const upi = text("upi_id");
@@ -72,7 +73,7 @@ export async function addShop(_prev: AddShopResult, form: FormData): Promise<Add
   const lng = num("lng");
   if (name.length < 2) return { error: "Enter the shop name." };
   if (owner_name.length < 2) return { error: "Enter the owner's name." };
-  if (phone.length !== 10) return { error: "Enter a 10-digit phone number." };
+  if (!phone) return { error: "Enter a 10-digit phone number." };
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: "Enter a valid email. The owner logs in with it." };
   if (!address) return { error: "Enter the shop address." };
   if (upi && !/^[\w.\-]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,64}$/.test(upi)) return { error: "That UPI ID doesn't look right (example: 98xxxxxx@ybl)." };

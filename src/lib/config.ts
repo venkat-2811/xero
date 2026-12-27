@@ -4,6 +4,9 @@ export const COMMISSION_PCT = 5;
 /** Uploaded files are deleted this long after an order is placed, even if never collected. */
 export const FILE_RETENTION_HOURS = 24;
 
+/** Printed and ready: files are deleted this long after, if the customer doesn't tap COLLECTED first. */
+export const READY_RETENTION_HOURS = 2;
+
 /** Orders that were never paid online are removed after this long. */
 export const UNPAID_EXPIRY_HOURS = 2;
 
@@ -19,6 +22,9 @@ export const BUSINESS = {
   phone: process.env.NEXT_PUBLIC_SUPPORT_PHONE ?? "",
   address: process.env.NEXT_PUBLIC_BUSINESS_ADDRESS ?? "Hyderabad, Telangana, India",
 };
+
+/** Who shop owners call about their plan. */
+export const OWNER_HELP = { email: "venkatakarthiksai.s@gmail.com", phone: "+91 9347287154" };
 
 /* ---------------- Shop billing (what shops pay Xero) ---------------- */
 

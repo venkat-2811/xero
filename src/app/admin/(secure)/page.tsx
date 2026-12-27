@@ -32,6 +32,7 @@ export default async function AdminOverview() {
   const past = stats.filter((s) => s.freeLeft === 0);
   const endingSoon = free.filter((s) => s.freeLeft <= 2);
   const gone = past.filter((s) => !s.lastOrderAt || s.lastOrderAt < ago(7));
+  const noPlan = stats.filter((s) => s.noPlan);
   const noPrices = data.shops.filter((s) => !data.pricedShops.has(s.id));
   const noLocation = data.shops.filter((s) => s.lat == null);
 
@@ -50,8 +51,8 @@ export default async function AdminOverview() {
       <Section title="Shops">
         <Kpi label="Total shops" value={String(data.shops.length)} sub={`${data.shops.filter((s) => within(s.created_at, 7)).length} joined this week`} />
         <Kpi label="Open now" value={String(stats.filter((s) => s.status === "open").length)} />
-        <Kpi label="Paused (bill overdue)" value={String(stats.filter((s) => s.status === "paused").length)} warn={late.length > 0} />
-        <Kpi label="On ₹1,999/month" value={String(stats.filter((s) => s.plan === "monthly").length)} sub="the rest pay 5%" />
+        <Kpi label="Paused" value={String(stats.filter((s) => s.status === "paused").length)} sub="bill overdue or no plan" warn={stats.some((s) => s.status === "paused")} />
+        <Kpi label="On ₹1,999/month" value={String(stats.filter((s) => s.plan === "monthly").length)} sub={`${stats.filter((s) => !s.plan).length} not chosen yet`} />
       </Section>
 
       <Section title="Free plan (first 7 days)">
@@ -96,13 +97,18 @@ export default async function AdminOverview() {
         </div>
       </section>
 
-      {(late.length > 0 || noPrices.length > 0 || endingSoon.length > 0 || noLocation.length > 0 || quiet.length > 0 || leads.length > 0) && (
+      {(late.length > 0 || noPlan.length > 0 || noPrices.length > 0 || endingSoon.length > 0 || noLocation.length > 0 || quiet.length > 0 || leads.length > 0) && (
         <section className="card p-4">
           <h2 className="text-sm font-semibold text-ink-2">Needs attention</h2>
           <ul className="mt-2 divide-y divide-line text-sm">
             {late.map((b) => (
               <Row key={b.id} icon={<AlertTriangle size={16} className="text-danger" />} href={`/admin/shops/${b.shop_id}`}>
                 <b>{shopName(b.shop_id)}</b> owes <b>{rupees(b.amount)}</b> ({invoiceLabel(b)}), overdue, so new orders are paused
+              </Row>
+            ))}
+            {noPlan.map((s) => (
+              <Row key={s.shop.id} icon={<AlertTriangle size={16} className="text-danger" />} href={`/admin/shops/${s.shop.id}`}>
+                <b>{s.shop.name}</b>&apos;s trial is over and no plan is chosen, so new orders are off · call {s.shop.owner_name} ({s.shop.phone})
               </Row>
             ))}
             {noPrices.map((s) => (

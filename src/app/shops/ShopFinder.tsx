@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Clock, Loader2, LocateFixed, MapPin, Navigation, Search, Store, Users } from "lucide-react";
+import { MyOrder } from "@/components/MyOrder";
 import { Logo } from "@/components/Logo";
 import { directionsUrl, formatDistance } from "@/lib/geo";
 import { rupees } from "@/lib/pricing";
@@ -104,6 +105,7 @@ export default function ShopFinder() {
       </header>
 
       <div className="mx-auto max-w-2xl px-4 py-4 space-y-3">
+        <MyOrder />
         {locState === "asking" && (
           <Notice icon={<Loader2 className="animate-spin" size={18} />}>Finding your location…</Notice>
         )}

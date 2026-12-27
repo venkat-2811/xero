@@ -26,7 +26,7 @@ import {
   PLAN_NAME,
   type PlanPeriod,
 } from "@/lib/billing-shared";
-import { useShop } from "../OwnerContext";
+import { useOwner, useShop } from "../OwnerContext";
 
 export type Invoice = {
   id: string;
@@ -49,6 +49,7 @@ export type Invoice = {
 
 export default function BillingPage() {
   const shop = useShop();
+  const { planChosen } = useOwner();
   const today = istDate();
   const [periods, setPeriods] = useState<PlanPeriod[] | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -105,7 +106,7 @@ export default function BillingPage() {
     );
   }
 
-  const current = planOn(periods, today) ?? "commission";
+  const current = planOn(periods, today) // null: the owner will choose after the trial;
   const pending = periods.find((p) => p.starts_on > today);
   const open = invoices.filter((i) => i.status === "open");
   const overdue = open.filter((i) => i.due_at && new Date(i.due_at) < new Date());
@@ -135,6 +136,7 @@ export default function BillingPage() {
           ? `Done. You're now on ${PLAN_NAME[plan]}.`
           : `Done. You'll stay on ${PLAN_NAME[plan]}.`
     );
+    if (!current) planChosen();
     load();
   };
 
@@ -191,8 +193,13 @@ export default function BillingPage() {
             Free plan · {freeLeft === 1 ? "last day" : `${freeLeft} days left`}
           </p>
           <p className="mt-1 text-sm text-ink-2">
-            You pay Xero nothing for orders placed before {fmtDate(shop.billing_starts_on!, { weekday: "long", day: "numeric", month: "long" })}. From that day,{" "}
-            <b>{PLAN_NAME[current]}</b> starts. Pick the other plan below if it suits you better.
+            You pay Xero nothing for orders placed before {fmtDate(shop.billing_starts_on!, { weekday: "long", day: "numeric", month: "long" })}. {current ? (
+              <>
+                From that day, <b>{PLAN_NAME[current]}</b> starts. Pick the other plan below if it suits you better.
+              </>
+            ) : (
+              <b>Choose a plan before then to keep taking orders.</b>
+            )}
           </p>
         </section>
       )}
@@ -236,7 +243,7 @@ export default function BillingPage() {
               )}
               {!isCurrent && !isPending && (
                 <button className="btn-dark w-full mt-4" disabled={!!switching} onClick={() => switchTo(p)}>
-                  {switching === p && <Loader2 size={16} className="animate-spin" />} Switch to this plan
+                  {switching === p && <Loader2 size={16} className="animate-spin" />} {current ? "Switch to this plan" : "Choose this plan"}
                 </button>
               )}
               {isCurrent && pending && (
@@ -256,18 +263,18 @@ export default function BillingPage() {
       {/* Running total */}
       <section className="grid sm:grid-cols-2 gap-3">
         <div className="card p-5">
-          <p className="text-sm text-muted">{current === "commission" ? "Xero fee so far this week" : "This month"}</p>
+          <p className="text-sm text-muted">{current !== "monthly" ? "Xero fee so far this week" : "This month"}</p>
           <p className="font-display text-3xl font-bold mt-1">
-            {current === "commission" ? rupees(week.fee) : freeLeft > 0 ? "₹0" : rupees(MONTHLY_PLAN_PRICE)}
+            {current !== "monthly" ? rupees(week.fee) : freeLeft > 0 ? "₹0" : rupees(MONTHLY_PLAN_PRICE)}
           </p>
           <p className="text-xs text-muted mt-1">
-            {current === "commission"
+            {current !== "monthly"
               ? `${week.orders} order${week.orders === 1 ? "" : "s"} printed since Monday · billed next Monday${
                   carriedTotal > 0 ? ` · plus ${rupees(carriedTotal)} carried` : ""
                 }`
               : freeLeft > 0
                 ? `Free until ${fmtDate(addDays(shop.billing_starts_on!, -1), { day: "numeric", month: "long" })}. After that you pay only for the days you use.`
-                : `Billed on ${fmtDate(firstOfNextMonth(today), { day: "numeric", month: "long" })}`}
+                : `Billed on ${fmtDate(firstOfNextMonth(today), { day: "numeric", month: "long" })}, only for the days you were on this plan`}
           </p>
         </div>
         <div className="card p-5">
@@ -289,7 +296,7 @@ export default function BillingPage() {
         {invoices.length === 0 ? (
           <p className="px-4 pb-6 text-sm text-muted">
             No bills yet. Your first bill comes{" "}
-            {current === "commission" ? "the Monday after your first printed order" : "on the 1st of next month"}.
+            {current !== "monthly" ? "the Monday after your first printed order" : "on the 1st of next month"}.
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -330,7 +337,7 @@ export default function BillingPage() {
       </section>
 
       <p className="text-xs text-muted">
-        5% is counted on orders you print (or mark collected, for services like lamination) through Xero, including cash orders.
+        5% is counted on orders you print (or mark ready, for services like lamination) through Xero, including cash orders.
         Bills are due {BILL_GRACE_DAYS} days after they&apos;re sent. If a bill isn&apos;t paid, new Xero orders pause until it
         is; orders already in your queue are never affected. {overdue.length > 0 && "Pay above to resume straight away."}
       </p>

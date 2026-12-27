@@ -53,6 +53,14 @@ export async function getShopLive(slug: string) {
   return data as ShopLive | null;
 }
 
+/** Only what changes while the customer waits: status, payment, people ahead. */
+export async function getOrderPulse(id: string, token: string | null) {
+  if (!token || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const { data, error } = await supabaseAdmin().rpc("order_pulse", { p_id: id, p_token: token });
+  if (error) throw new Error(error.message);
+  return data;
+}
+
 /** The customer's live order page in one database call. Null if the link's secret doesn't match. */
 export async function getOrderView(id: string, token: string | null) {
   if (!token || !/^[0-9a-f-]{36}$/i.test(id)) return null;

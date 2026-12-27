@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { revalidateTag } from "next/cache";
-import { PDFDocument } from "pdf-lib";
 import { shopTag } from "@/lib/data";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { loadOrderForCustomer, paymentMethodsFor } from "@/lib/server-utils";
@@ -8,7 +7,6 @@ import { createOrder, payoutMode, razorpayKeyId } from "@/lib/razorpay";
 import { findPrintService, finishQty, isFinishing, round2, splitByColor } from "@/lib/pricing";
 import { COMMISSION_PCT, type PaymentMethod } from "@/lib/config";
 import { getPlanPeriods, istDate, isShopPaused, planOn } from "@/lib/billing";
-import { mapLimit } from "@/lib/parallel";
 import type { Paper, Service } from "@/lib/types";
 
 export const maxDuration = 60;
@@ -16,6 +14,7 @@ export const maxDuration = 60;
 type FileIn = {
   path: string;
   name: string;
+  pages: number; // pages in the uploaded PDF
   source_kind: "upload" | "photo" | "text" | "web" | "idcard";
   range: string;
   color: boolean;
@@ -83,28 +82,24 @@ export async function POST(req: Request) {
   let position = 0;
 
   if (files.some((f) => typeof f.path !== "string" || !f.path.startsWith(prefix) || f.path.includes(".."))) return bad("Invalid file.");
-  // Count the pages ourselves, a few files at a time
-  const counted = await mapLimit(files, 4, async (f): Promise<{ pages: number } | { problem: string }> => {
-    const { data: blob, error } = await db.storage.from("jobs").download(f.path);
-    if (error || !blob) return { problem: `“${f.name}” didn't finish uploading. Please try again.` };
-    try {
-      const doc = await PDFDocument.load(new Uint8Array(await blob.arrayBuffer()), { updateMetadata: false });
-      return { pages: doc.getPageCount() };
-    } catch {
-      return { problem: `“${f.name}” couldn't be read.` };
-    }
-  });
+  // Files stay in storage: we only check that each one arrived. The page count comes from the customer's browser,
+  // which is safe because the shop's PRINT button prints exactly the pages that were paid for, and no others.
+  const arrived = new Map<string, number>();
+  if (files.length) {
+    const { data: list, error } = await db.storage.from("jobs").list(prefix.slice(0, -1), { limit: 100 });
+    if (error) return bad("Couldn't check your files. Please try again.", 502);
+    for (const f of list ?? []) arrived.set(prefix + f.name, Number(f.metadata?.size ?? 0));
+  }
 
-  for (const [n, f] of files.entries()) {
-    const c = counted[n];
-    if ("problem" in c) return bad(c.problem);
-    const pageCount = c.pages;
+  for (const f of files) {
+    if (!(arrived.get(f.path)! > 0)) return bad(`“${f.name}” didn't finish uploading. Please try again.`);
+    const pageCount = Number(f.pages);
+    if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 5000) return bad("Please refresh this page and add your files again.");
     const paper: Paper = f.paper === "A3" || f.paper === "Legal" ? f.paper : "A4";
     const colorRange = String(f.color_range ?? "").slice(0, 2000);
     // a sheet can't be half on the colour printer and half on the B/W one
     const duplex = !!f.duplex && !colorRange.trim();
     const copies = Math.min(500, Math.max(1, Math.floor(Number(f.copies) || 1)));
-
     const range = String(f.range ?? "").slice(0, 2000);
     const parts = splitByColor({ color: !!f.color, colorRange, range }, pageCount);
     if (!parts) return bad(`Page numbers for “${f.name}” are invalid (it has ${pageCount} pages).`);
@@ -187,7 +182,7 @@ export async function POST(req: Request) {
   const plan = planOn(periods, istDate());
   // Nothing at all during the shop's free days.
   const onFree = shop.billing_starts_on > istDate();
-  const commission = !onFree && (payment === "online" || plan !== "monthly") ? round2((total * COMMISSION_PCT) / 100) : 0;
+  const commission = !onFree && (payment === "online" || plan === "commission") ? round2((total * COMMISSION_PCT) / 100) : 0;
   const shopAmount = round2(total - commission);
 
   // if a later step fails, take these lines out again so a second try doesn't list everything twice

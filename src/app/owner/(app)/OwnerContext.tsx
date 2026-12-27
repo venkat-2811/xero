@@ -6,12 +6,20 @@ import { usePathname, useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 import { ExternalLink, IndianRupee, ListOrdered, Loader2, LogOut, QrCode, Receipt, Settings, Tags } from "lucide-react";
 import { rupees } from "@/lib/pricing";
-import { freeDaysLeft, fmtDate } from "@/lib/billing-shared";
+import { freeDaysLeft, fmtDate, istDate } from "@/lib/billing-shared";
 import { Logo } from "@/components/Logo";
 import { supabaseBrowser } from "@/lib/supabase/browser";
+import { PlanReminder, TrialLocked } from "./TrialGate";
 import type { Shop } from "@/lib/types";
 
-type Ctx = { user: User; shop: Shop | null; setShop: (s: Shop) => void; reloadShop: () => Promise<void> };
+type Ctx = {
+  user: User;
+  shop: Shop | null;
+  setShop: (s: Shop) => void;
+  reloadShop: () => Promise<void>;
+  /** call after a plan is chosen, so reminders stop and the shop unlocks */
+  planChosen: () => void;
+};
 export const OwnerCtx = createContext<Ctx | null>(null);
 
 export function useOwner() {
@@ -78,6 +86,60 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
       .then(({ count, error }: { count: number | null; error: unknown }) => setNoPrices(!error && count === 0));
   }, [shopId, onPrices]);
 
+  // "I'll choose after the trial": no plan yet → reminders on the last two days, then the dashboard locks
+  const [undecided, setUndecided] = useState(false);
+  const [planReady, setPlanReady] = useState(false);
+  const [today, setToday] = useState(() => istDate());
+  const [waitingOrders, setWaitingOrders] = useState(0);
+  const planChosen = useCallback(() => {
+    setUndecided(false);
+    void reloadShop();
+  }, [reloadShop]);
+  useEffect(() => {
+    if (!shopId) return;
+    let stopped = false;
+    const check = async () => {
+      const { count, error } = await supabaseBrowser()
+        .from("plan_periods")
+        .select("id", { count: "exact", head: true })
+        .eq("shop_id", shopId);
+      if (stopped) return;
+      if (error) return void setTimeout(() => !stopped && check(), 5000); // never lock a shop because of a bad connection
+      setUndecided(count === 0);
+      setPlanReady(true);
+    };
+    void check();
+    return () => {
+      stopped = true;
+    };
+  }, [shopId]);
+  useEffect(() => {
+    const t = setInterval(() => setToday(istDate()), 30_000); // the page often stays open past midnight
+    return () => clearInterval(t);
+  }, []);
+  const daysLeft = shop?.billing_starts_on ? freeDaysLeft(shop.billing_starts_on, today) : 0;
+  const locked = !!shop && planReady && undecided && daysLeft === 0;
+  useEffect(() => {
+    if (!locked || !shopId) return;
+    // orders placed before the lock can still be printed
+    const count = async () => {
+      const { count: n } = await supabaseBrowser()
+        .from("orders")
+        .select("id", { count: "exact", head: true })
+        .eq("shop_id", shopId)
+        .in("status", ["queued", "printing"]);
+      setWaitingOrders(n ?? 0);
+    };
+    void count();
+    void reloadShop(); // the trial may have been extended
+    const t = setInterval(() => {
+      void count();
+      void reloadShop();
+    }, 60_000);
+    return () => clearInterval(t);
+  }, [locked, shopId, reloadShop]);
+  const showLock = locked && !(path === "/owner" && waitingOrders > 0);
+
   // Unpaid Xero bill → banner on every owner page
   useEffect(() => {
     if (!shopId) return;
@@ -116,7 +178,7 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <OwnerCtx.Provider value={{ user, shop, setShop, reloadShop }}>
+    <OwnerCtx.Provider value={{ user, shop, setShop, reloadShop, planChosen }}>
       <div className="min-h-dvh bg-paper">
         <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-line no-print">
           <div className="mx-auto max-w-6xl px-4 h-14 flex items-center gap-4">
@@ -163,8 +225,21 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         )}
-        {!bill && shop && path !== "/owner/billing" && <FreeBanner startsOn={shop.billing_starts_on} />}
-        <div className="pb-20 md:pb-0">{children}</div>
+        {!locked && !bill && shop && path !== "/owner/billing" && <FreeBanner startsOn={shop.billing_starts_on} undecided={undecided} />}
+        {locked && !showLock && (
+          <div className="no-print bg-danger text-white">
+            <div className="mx-auto max-w-6xl px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+              <span className="flex-1 font-medium">Your free trial has ended. New orders are off. Finish these, then choose a plan.</span>
+              <Link href="/owner/billing" className="font-semibold underline underline-offset-2">
+                Choose a plan
+              </Link>
+            </div>
+          </div>
+        )}
+        <div className="pb-20 md:pb-0">{showLock ? <TrialLocked waiting={waitingOrders} onChosen={planChosen} /> : children}</div>
+        {shop && planReady && undecided && daysLeft > 0 && (
+          <PlanReminder shopId={shop.id} daysLeft={daysLeft} endsOn={shop.billing_starts_on!} onChosen={planChosen} />
+        )}
         {shop && (
           <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-line grid grid-cols-5 pb-[env(safe-area-inset-bottom)] no-print">
             {NAV.map(({ href, label, icon: Icon }) => (
@@ -185,7 +260,7 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-function FreeBanner({ startsOn }: { startsOn?: string }) {
+function FreeBanner({ startsOn, undecided }: { startsOn?: string; undecided: boolean }) {
   const left = startsOn ? freeDaysLeft(startsOn) : 0;
   if (!left) return null;
   return (
@@ -195,7 +270,7 @@ function FreeBanner({ startsOn }: { startsOn?: string }) {
           Free plan: {left === 1 ? "last day today" : `${left} days left`}. No Xero fee on orders until {fmtDate(startsOn!, { day: "numeric", month: "short" })}.
         </span>
         <Link href="/owner/billing" className="underline underline-offset-2">
-          See plans
+          {undecided ? "Choose your plan" : "See plans"}
         </Link>
       </div>
     </div>

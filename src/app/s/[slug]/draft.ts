@@ -9,6 +9,7 @@ import type { CartFile } from "./cart";
 
 type Slot = { path: string; token: string };
 export type ReadyDraft = { orderId: string; token: string; uploads: Slot[] };
+export type SentDraft = ReadyDraft & { pages: number[] };
 
 /** What was uploaded depends only on these. Copies, colour and paper can still change without uploading again. */
 export const filesKey = (files: CartFile[]) =>
@@ -20,7 +21,7 @@ export const filesKey = (files: CartFile[]) =>
  */
 export class Draft {
   readonly key: string;
-  readonly done: Promise<ReadyDraft>;
+  readonly done: Promise<SentDraft>;
   private sent: number[];
   private size = 1;
   private stop = new AbortController();
@@ -48,11 +49,11 @@ export class Draft {
       }),
       this.layOut(files),
     ]);
-    this.size = ready.reduce((a, b) => a + b.byteLength, 0) || 1;
+    this.size = ready.reduce((a, b) => a + b.bytes.byteLength, 0) || 1;
     await mapLimit(files, 3, (f, i) =>
       uploadPdf(
         order.uploads[i],
-        ready[i],
+        ready[i].bytes,
         f.name,
         (n) => {
           this.sent[i] = n;
@@ -61,24 +62,25 @@ export class Draft {
         this.stop.signal
       )
     );
-    return order;
+    return { ...order, pages: ready.map((r) => r.pages) };
   }
 
-  /** "2 or 4 pages per side" is laid out here, so the shop gets a file that's ready to print. */
+  /** "2 or 4 pages per side" is laid out here, so the shop gets a file that's ready to print. Big scans are made smaller. */
   private async layOut(files: CartFile[]) {
-    const out: Uint8Array[] = [];
+    const out: { bytes: Uint8Array; pages: number }[] = [];
+    const { shrinkPdf } = await import("@/lib/shrink");
     for (const f of files) {
       const n = f.settings.perSide;
       if (n === 1) {
-        out.push(f.bytes);
+        out.push({ bytes: await shrinkPdf(f.bytes), pages: f.pages });
         continue;
       }
       const { pagesPerSide } = await import("@/lib/pdf-client");
-      const { bytes } = await pagesPerSide(f.bytes, parsePageRange(f.settings.range, f.pages) ?? [], n);
+      const { bytes, pages } = await pagesPerSide(await shrinkPdf(f.bytes), parsePageRange(f.settings.range, f.pages) ?? [], n);
       if (bytes.byteLength > MAX_FILE_MB * 1024 * 1024) {
         throw new FriendlyError(`“${f.name}” gets too big with ${n} pages per side. Choose 1 (normal) for it.`);
       }
-      out.push(bytes);
+      out.push({ bytes, pages });
     }
     return out;
   }

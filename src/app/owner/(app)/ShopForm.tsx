@@ -56,7 +56,7 @@ export function ShopForm({
     accepts_remote: initial?.accepts_remote ?? true,
     accepts_counter: initial?.accepts_counter ?? true,
   });
-  const [plan, setPlan] = useState<Plan>("commission");
+  const [plan, setPlan] = useState<Plan | "later">("later");
   const [locating, setLocating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -176,7 +176,7 @@ export function ShopForm({
         <div className="card p-5 space-y-3">
           <h2 className="font-semibold">Choose your Xero plan</h2>
           <p className="text-sm text-muted -mt-1">
-            <b className="text-brand-dark">Your first {FREE_DAYS} days are free.</b> After that, the plan you pick here starts. You can change it any time.
+            <b className="text-brand-dark">Your first {FREE_DAYS} days are free.</b> Pick a plan now, or decide once you&apos;ve tried it.
           </p>
           <div className="grid sm:grid-cols-2 gap-2">
             {(
@@ -195,6 +195,16 @@ export function ShopForm({
                 <span className="block text-xs text-muted mt-0.5">{d}</span>
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setPlan("later")}
+              className={`sm:col-span-2 rounded-xl border p-3 text-left transition ${plan === "later" ? "border-brand bg-mint-2 ring-4 ring-mint" : "border-line bg-white"}`}
+            >
+              <span className="block font-semibold">I will choose after trial</span>
+              <span className="block text-xs text-muted mt-0.5">
+                Use everything free for {FREE_DAYS} days. We&apos;ll remind you on the last two days. Without a plan, new orders stop after that.
+              </span>
+            </button>
           </div>
         </div>
       )}

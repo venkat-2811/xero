@@ -8,7 +8,6 @@ import {
   FileText,
   Home,
   Loader2,
-  PackageCheck,
   Phone,
   Printer,
   RotateCcw,
@@ -123,11 +122,31 @@ export default function QueuePage() {
 
   const jobsRef = useRef<Job[] | null>(null);
   jobsRef.current = jobs;
+  const live = useRef(false); // the live connection is up, so changes reach us by themselves
+
+  /** Adds just the orders we haven't seen, instead of loading the whole queue again. */
+  const addNew = useCallback(
+    async (ids: string[]) => {
+      const { data, error } = await supabaseBrowser()
+        .from("orders")
+        .select(WITH_ITEMS)
+        .in("id", ids)
+        .order("submitted_at")
+        .order("position", { referencedTable: "order_items" });
+      if (error || !jobsRef.current || loading.current) return load();
+      const fresh = (data ?? []).map(toJob);
+      const have = new Set(fresh.map((o: Job) => o.id));
+      show([...jobsRef.current.filter((j) => !have.has(j.id)), ...fresh]);
+    },
+    [load, show]
+  );
 
   useEffect(() => {
     load();
     const sb = supabaseBrowser();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let last = Date.now();
+    const unseen = new Set<string>();
     const channel = sb
       .channel(`orders-${shop.id}`)
       .on(
@@ -141,14 +160,33 @@ export default function QueuePage() {
             if (loading.current) void load(); // …unless an older copy is on its way
             setJobs((js) => js && js.map((j) => (j.id === row.id ? { ...j, ...row, total: Number(row.total ?? j.total), ...waiting.current.get(j.id) } : j)));
           } else {
+            if (!row.id) return; // deleted drafts
+            unseen.add(row.id);
             clearTimeout(timer);
-            timer = setTimeout(load, 250); // a new order: many at once are loaded together
+            timer = setTimeout(() => {
+              const ids = [...unseen].slice(0, 100);
+              unseen.clear();
+              void addNew(ids);
+            }, 250); // many new orders at once are loaded together
           }
         }
       )
-      .subscribe();
-    const poll = setInterval(load, 30000); // safety net if the live connection drops
-    const onVis = () => document.visibilityState === "visible" && load();
+      .subscribe((state: string) => {
+        const up = state === "SUBSCRIBED";
+        if (up && !live.current) void load(); // just connected: catch up on anything missed
+        live.current = up;
+      });
+    // Safety net: every 20 seconds without the live connection, every 3 minutes with it
+    const poll = setInterval(() => {
+      if (Date.now() - last < (live.current ? 180_000 : 20_000)) return;
+      last = Date.now();
+      void load();
+    }, 5000);
+    const onVis = () => {
+      if (document.visibilityState !== "visible" || (live.current && Date.now() - last < 60_000)) return;
+      last = Date.now();
+      void load();
+    };
     document.addEventListener("visibilitychange", onVis);
     return () => {
       clearInterval(poll);
@@ -156,7 +194,7 @@ export default function QueuePage() {
       document.removeEventListener("visibilitychange", onVis);
       sb.removeChannel(channel);
     };
-  }, [load, shop.id]);
+  }, [load, addNew, shop.id]);
 
   /** Shows the change at once, saves it behind the scenes, and puts it back with a message if saving fails. */
   const change = useCallback(
@@ -173,6 +211,8 @@ export default function QueuePage() {
       };
       try {
         await save();
+        // from here on it's simply how the order is; the live connection confirms it
+        if (!live.current || loading.current) void load();
         settle();
       } catch (e) {
         console.error(e);
@@ -180,8 +220,8 @@ export default function QueuePage() {
         const undo = Object.fromEntries(Object.keys(patch).map((k) => [k, job[k as keyof Job]]));
         setJobs((js) => js && js.map((j) => (j.id === job.id ? { ...j, ...undo } : j)));
         setProblem(`${job.customer_name}'s order wasn't saved, so it's back as it was. ${e instanceof FriendlyError ? e.message : "Check your internet and try again."}`);
+        void load();
       }
-      void load();
     },
     [load]
   );
@@ -381,7 +421,7 @@ const JobCard = memo(function JobCard({ job, position, onChange }: { job: Job; p
   const nowPrinting = () => {
     if (job.status === "queued") void mark({ status: "printing", printed_at: new Date().toISOString() });
   };
-  const callServer = async (what: "complete" | "cancel") => {
+  const callServer = async (what: "cancel") => {
     const res = await fetch(`/api/owner/orders/${job.id}/${what}`, { method: "POST" });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) throw new FriendlyError(j.error || "Please try again.");
@@ -616,24 +656,23 @@ const JobCard = memo(function JobCard({ job, position, onChange }: { job: Job; p
           {active && (
             <button
               className={`${allPrinted ? "btn-dark" : "btn-ghost"} h-10 text-sm`}
-              disabled={!!busy}
+              disabled={!!busy || !paid}
+              title={paid ? undefined : "Confirm the money first"}
               onClick={() => mark({ status: "ready", ready_at: new Date().toISOString() })}
             >
               <BellRing size={16} /> Mark ready
             </button>
           )}
           {job.status === "ready" && (
-            <button
-              className="btn-primary h-10 text-sm flex-1"
-              disabled={!!busy}
-              onClick={() => {
-                if (!paid && !confirm(`Collect ${rupees(job.total)} from ${job.customer_name}. Mark as paid and collected?`)) return;
-                const at = new Date().toISOString();
-                void onChange(job, { status: "completed", completed_at: at, ...(paid ? {} : { payment_status: "paid", paid_at: at }) }, () => callServer("complete"));
-              }}
-            >
-              <PackageCheck size={16} /> COLLECTED
-            </button>
+            <p className="flex-1 min-w-[180px] self-center text-sm text-ink-2">
+              {paid ? (
+                <>
+                  Give it to <b>{job.customer_name}</b>. They tap <b>COLLECTED</b> on their phone.
+                </>
+              ) : (
+                "Take the money first."
+              )}
+            </p>
           )}
           <button
             className="h-10 px-3 text-sm text-muted hover:text-danger ml-auto"

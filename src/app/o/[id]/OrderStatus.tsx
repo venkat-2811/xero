@@ -42,11 +42,16 @@ export default function OrderStatus({ id, token, first }: { id: string; token: s
   const lastStatus = useRef<string | null>(first?.order.status ?? null);
   const waiting = useRef<Partial<Order> | null>(null); // a tap the server hasn't confirmed yet
 
+  const latest = useRef(data);
+  latest.current = data;
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/orders/${id}?t=${encodeURIComponent(token)}`, { cache: "no-store" });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      // after the first time, ask only for what can change
+      const old = latest.current;
+      const res = await fetch(`/api/orders/${id}?t=${encodeURIComponent(token)}${old ? "&pulse" : ""}`, { cache: "no-store" });
+      const got = await res.json();
+      if (!res.ok) throw new Error(got.error);
+      const json: Data = old ? { ...old, ...got, order: { ...old.order, ...got.order } } : got;
       setData(waiting.current ? { ...json, order: { ...json.order, ...waiting.current } } : json);
       setError("");
       const st = json.order.status;
@@ -97,7 +102,7 @@ export default function OrderStatus({ id, token, first }: { id: string; token: s
   }, [load, every]);
 
   /** Shows the change at once; puts it back with a message if the server says no. */
-  const tap = async (path: "claim" | "cancel", patch: Partial<Order>) => {
+  const tap = async (path: "claim" | "cancel" | "collected", patch: Partial<Order>) => {
     const before = data;
     waiting.current = patch;
     setPayErr("");
@@ -235,12 +240,26 @@ export default function OrderStatus({ id, token, first }: { id: string; token: s
                 <p className="mt-2 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-1.5">
                   <User size={16} /> Just say your name: <b>{order.customer_name}</b>
                 </p>
+                {order.payment_status === "paid" ? (
+                  <>
+                    <button
+                      className="btn btn-lg w-full mt-5 bg-white text-brand-dark text-lg font-bold"
+                      onClick={() => confirm("Do you have your prints in hand? Your files will be deleted from Xero.") && tap("collected", { status: "completed" })}
+                    >
+                      <CheckCircle2 size={22} /> COLLECTED
+                    </button>
+                    <p className="mt-2 text-sm text-white/90">Tap this once you have your prints. It deletes your files.</p>
+                  </>
+                ) : (
+                  <p className="mt-3 text-sm text-white/90">Pay the shop {rupees(order.total)} to finish.</p>
+                )}
               </>
             )}
             {done && (
               <>
                 <CheckCircle2 className="mx-auto" size={44} />
                 <p className="mt-3 font-display text-3xl font-bold">Collected. Thank you!</p>
+                <p className="mt-1 text-white/90">Your files are deleted from Xero.</p>
               </>
             )}
             {cancelled && (

@@ -28,8 +28,10 @@ export async function POST(req: Request) {
     .eq("shop_id", shop.id)
     .not("billable_at", "is", null);
   const onFree = shop.billing_starts_on > today;
-  const startsOn = count && !onFree ? firstOfNextMonth(today) : today;
+  // first choice ever ("I'll choose after the trial"): starts today
+  const startsOn = current && count && !onFree ? firstOfNextMonth(today) : today;
 
-  await db.from("plan_periods").upsert({ shop_id: shop.id, plan, starts_on: startsOn }, { onConflict: "shop_id,starts_on" });
+  const { error } = await db.from("plan_periods").upsert({ shop_id: shop.id, plan, starts_on: startsOn }, { onConflict: "shop_id,starts_on" });
+  if (error) return NextResponse.json({ error: "Couldn't save your plan. Please try again." }, { status: 500 });
   return NextResponse.json({ ok: true, plan, startsOn });
 }

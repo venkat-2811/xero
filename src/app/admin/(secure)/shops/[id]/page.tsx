@@ -36,7 +36,7 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
                 s.status === "open" ? "bg-mint text-brand-dark" : s.status === "paused" ? "bg-[#fef2f2] text-danger" : "bg-slate-100 text-muted"
               }`}
             >
-              {s.status === "paused" ? "paused · overdue bill" : s.status}
+              {s.status === "paused" ? (s.overdue ? "paused · overdue bill" : "paused · no plan chosen") : s.status}
             </span>
           </h1>
           <p className="text-sm text-muted mt-1">
@@ -44,7 +44,7 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
             <a href={`tel:${shop.phone}`} className="inline-flex items-center gap-1 hover:text-ink">
               <Phone size={13} /> {shop.phone}
             </a>{" "}
-            · {owner?.email ?? "no email"} · joined {fmtWhen(shop.created_at)} · {s.plan ? PLAN_NAME[s.plan] : "no plan"}
+            · {owner?.email ?? "no email"} · joined {fmtWhen(shop.created_at)} · {s.plan ? PLAN_NAME[s.plan] : "plan not chosen yet"}
             {s.pendingPlan && ` → ${PLAN_NAME[s.pendingPlan.plan]} from ${fmtDate(s.pendingPlan.starts_on, { day: "numeric", month: "short" })}`}
           </p>
           <p className="text-sm text-muted flex items-center gap-1">
@@ -70,7 +70,7 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
             {s.freeLeft > 0 ? `Free plan · ${s.freeLeft} day${s.freeLeft > 1 ? "s" : ""} left` : "Free plan is over"}
           </p>
           <p className="text-sm text-muted">
-            {s.plan ? PLAN_NAME[s.plan] : "Plan"} {s.freeLeft > 0 ? "starts" : "started"} on{" "}
+            {s.plan ? PLAN_NAME[s.plan] : "Plan not chosen yet, billing"} {s.freeLeft > 0 ? "starts" : "started"} on{" "}
             {fmtDate(shop.billing_starts_on, { day: "numeric", month: "short", year: "numeric" })} · owner{" "}
             {owner?.lastLogin ? `last logged in ${fmtWhen(owner.lastLogin)}` : "hasn't logged in yet"}
           </p>

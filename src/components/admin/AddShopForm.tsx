@@ -6,7 +6,7 @@ import { CheckCircle2, Loader2, LocateFixed } from "lucide-react";
 import { addShop } from "@/app/admin/actions";
 import { SendLink } from "./LoginLink";
 
-const EMPTY = { name: "", owner_name: "", phone: "", email: "", address: "", area: "", city: "Hyderabad", hours: "9 AM – 9 PM", upi_id: "", plan: "commission" };
+const EMPTY = { name: "", owner_name: "", phone: "", email: "", address: "", area: "", city: "Hyderabad", hours: "9 AM – 9 PM", upi_id: "", plan: "later" };
 
 export function AddShopForm() {
   const [state, action, pending] = useActionState(addShop, {});
@@ -64,6 +64,7 @@ export function AddShopForm() {
         <label className="block">
           <span className="label">Plan after the free week</span>
           <select className="input" {...bind("plan")}>
+            <option value="later">Owner chooses after the trial</option>
             <option value="commission">5% of each order</option>
             <option value="monthly">₹1,999 per month</option>
           </select>

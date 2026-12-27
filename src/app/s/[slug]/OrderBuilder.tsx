@@ -157,7 +157,10 @@ export default function OrderBuilder({
         const problems: string[] = [];
         for (const p of pdfs) {
           try {
-            const { bytes, pages } = await (await pdfTools()).readPdf(p);
+            const read = await (await pdfTools()).readPdf(p);
+            const { pages } = read;
+            // too big to send as it is: big scans usually fit once they're saved at print quality
+            const bytes = read.bytes.byteLength > MAX_FILE_MB * 1024 * 1024 ? await (await import("@/lib/shrink")).shrinkPdf(read.bytes) : read.bytes;
             addFile({ name: p.name, kind: "upload", bytes, pages });
           } catch (e) {
             if (e instanceof LockedPdfError) setLocked((xs) => [...xs, p]);
@@ -219,8 +222,11 @@ export default function OrderBuilder({
     return (draft.current = new Draft(shop.slug, files));
   };
   useEffect(() => {
+    // beforeunload comes first, while the page can still send reliably; phones often only give us pagehide
+    window.addEventListener("beforeunload", dropDraft);
     window.addEventListener("pagehide", dropDraft);
     return () => {
+      window.removeEventListener("beforeunload", dropDraft);
       window.removeEventListener("pagehide", dropDraft);
       dropDraft();
     };
@@ -649,6 +655,7 @@ export default function OrderBuilder({
             files: files.map((f, i) => ({
               path: prep.uploads[i].path,
               name: f.name,
+              pages: prep.pages[i],
               source_kind: f.kind,
               range: f.settings.perSide > 1 ? "" : f.settings.range,
               color: f.settings.color,

@@ -37,7 +37,7 @@ export default function SettingsPage() {
           <p className="mt-1 text-ink-2">
             {linked
               ? status?.mode === "payouts"
-                ? `Customers pay online. When you press “COLLECTED”, ${100 - COMMISSION_PCT}% is sent to your UPI ID (${shop.upi_id}) instantly; Xero keeps ${COMMISSION_PCT}%.`
+                ? `Customers pay online. When the customer taps “COLLECTED”, ${100 - COMMISSION_PCT}% is sent to your UPI ID (${shop.upi_id}) instantly; Xero keeps ${COMMISSION_PCT}%.`
                 : `Customers pay online. ${100 - COMMISSION_PCT}% of every payment goes straight to your bank account; Xero keeps ${COMMISSION_PCT}%.`
               : shop.upi_id
                 ? `Online card payments are coming soon. Customers already pay you directly by UPI (${shop.upi_id}) or cash; you tap “Got ₹… on UPI” or “Got ₹… cash” to unlock PRINT.`

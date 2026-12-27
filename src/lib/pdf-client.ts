@@ -69,7 +69,7 @@ export async function imageToJpeg(blob: Blob, maxDim = 2600) {
   ctx.drawImage(bmp, 0, 0, w, h);
   bmp.close?.();
   const out: Blob = await new Promise((res, rej) =>
-    canvas.toBlob((b) => (b ? res(b) : rej(new Error("encode failed"))), "image/jpeg", 0.9)
+    canvas.toBlob((b) => (b ? res(b) : rej(new Error("encode failed"))), "image/jpeg", 0.82)
   );
   return { bytes: new Uint8Array(await out.arrayBuffer()), w, h };
 }

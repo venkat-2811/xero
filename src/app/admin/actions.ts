@@ -113,7 +113,7 @@ export async function addShop(_prev: AddShopResult, form: FormData): Promise<Add
       upi_id: upi || null,
       lat: lat != null && Math.abs(lat) <= 90 ? lat : null,
       lng: lng != null && Math.abs(lng) <= 180 ? lng : null,
-      initial_plan: form.get("plan") === "monthly" ? "monthly" : "commission",
+      initial_plan: ["commission", "monthly"].includes(String(form.get("plan"))) ? form.get("plan") : "later",
       slug: `${base}-${Math.random().toString(36).slice(2, 6)}`,
     })
     .select("id")

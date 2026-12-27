@@ -188,6 +188,7 @@ export type ShopStats = {
   pendingPlan: { plan: Plan; starts_on: string } | null;
   freeLeft: number; // days left on the free plan, 0 once it is over
   status: "open" | "closed" | "paused";
+  noPlan: boolean; // free week over and no plan chosen: new orders are off
   orders: number;
   printedOrders: number;
   cashOrders: number;
@@ -221,12 +222,14 @@ export function computeShopStats(data: Awaited<ReturnType<typeof loadAdminData>>
     const overdue = open.filter((i) => i.due_at && new Date(i.due_at).getTime() < now);
     const pending = periods.find((p) => p.starts_on > today);
     const plan = planOn(periods, today);
+    const noPlan = !periods.length && freeDaysLeft(shop.billing_starts_on, today) === 0;
     return {
+      noPlan,
       shop,
       plan,
       freeLeft: freeDaysLeft(shop.billing_starts_on, today),
       pendingPlan: pending ? { plan: pending.plan, starts_on: pending.starts_on } : null,
-      status: overdue.length ? "paused" : shop.is_open ? "open" : "closed",
+      status: overdue.length || noPlan ? "paused" : shop.is_open ? "open" : "closed",
       orders: x?.orders ?? 0,
       printedOrders: x?.printed_orders ?? 0,
       cashOrders: x?.cash_orders ?? 0,

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Logo } from "@/components/Logo";
-import { BUSINESS, COMMISSION_PCT, FILE_RETENTION_HOURS, UNPAID_EXPIRY_HOURS } from "@/lib/config";
+import { BUSINESS, COMMISSION_PCT, FILE_RETENTION_HOURS, READY_RETENTION_HOURS, UNPAID_EXPIRY_HOURS } from "@/lib/config";
 
 export const metadata: Metadata = { title: "Terms, privacy & refunds" };
 
@@ -59,8 +59,8 @@ export default function Policies() {
           <ul>
             <li>
               <b>Your files</b> are stored privately and can only be opened by the shop you sent them to. They are deleted
-              automatically when the shop marks your order as collected, or {FILE_RETENTION_HOURS} hours after you place it,
-              whichever comes first. Xero staff do not view your files.
+              automatically when you tap &ldquo;COLLECTED&rdquo;, {READY_RETENTION_HOURS} hours after your prints are ready, or {FILE_RETENTION_HOURS} hours
+              after you place the order, whichever comes first (it can take up to an hour more). Xero staff do not view your files.
             </li>
             <li>
               <b>What we collect:</b> your name and mobile number (so the shop can call you), the order details and payment

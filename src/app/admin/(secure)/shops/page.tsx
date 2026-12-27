@@ -26,7 +26,7 @@ export default async function AdminShops() {
           phone: s.shop.phone,
           email: emails.get(s.shop.owner_id)?.email ?? "",
           freeLeft: s.freeLeft,
-          plan: s.plan ? PLAN_NAME[s.plan] : "—",
+          plan: s.plan ? PLAN_NAME[s.plan] : "Not chosen yet",
           status: s.status,
           joined: s.shop.created_at,
           orders: s.orders,

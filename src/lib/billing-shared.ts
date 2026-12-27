@@ -22,6 +22,12 @@ export function firstOfNextMonth(ymd: string) {
 export const lastOfMonth = (ymd: string) => addDays(firstOfNextMonth(ymd), -1);
 export const daysInMonth = (ymd: string) => Number(lastOfMonth(ymd).slice(8));
 
+/** Days left on the free plan, counting today. 0 once billing has started. */
+export function freeDaysLeft(billingStartsOn: string, today = istDate()) {
+  if (billingStartsOn <= today) return 0;
+  return Math.round((Date.parse(billingStartsOn) - Date.parse(today)) / 86400000);
+}
+
 export type PlanPeriod = { shop_id: string; plan: Plan; starts_on: string };
 
 /** The plan a shop was on for a given day (null if the shop didn't exist yet). */

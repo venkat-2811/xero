@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, MapPinOff, Moon, UserX } from "lucide-react";
+import { AlertTriangle, ArrowRight, Hourglass, MapPinOff, Moon, Plus, UserX } from "lucide-react";
 import { H, Kpi, Row, Section, StatusPill, Table } from "@/components/admin/ui";
 import { computeShopStats, dailySeries, fmtWhen, loadAdminData, loadLeads } from "@/lib/admin-data";
 import { rupees, round2 } from "@/lib/pricing";
@@ -30,17 +30,36 @@ export default async function AdminOverview() {
   const max = Math.max(1, ...series.map((d) => d.orders));
   const shopName = (id: string) => data.shops.find((s) => s.id === id)?.name ?? "—";
   const quiet = stats.filter((s) => !s.lastOrderAt || s.lastOrderAt < ago(7));
+  const free = stats.filter((s) => s.freeLeft > 0);
+  const past = stats.filter((s) => s.freeLeft === 0);
+  const endingSoon = free.filter((s) => s.freeLeft <= 2);
+  const gone = past.filter((s) => !s.lastOrderAt || s.lastOrderAt < ago(7));
   const noLocation = data.shops.filter((s) => s.lat == null);
 
   return (
     <>
-      <H title="Overview" sub="Everything happening on Xero." />
+      <H
+        title="Overview"
+        sub="Everything happening on Xero."
+        right={
+          <Link href="/admin/shops/new" className="btn-primary h-10 text-sm">
+            <Plus size={16} /> Add shop
+          </Link>
+        }
+      />
 
       <Section title="Shops">
         <Kpi label="Total shops" value={String(data.shops.length)} sub={`${data.shops.filter((s) => within(s.created_at, 7)).length} joined this week`} />
         <Kpi label="Open now" value={String(stats.filter((s) => s.status === "open").length)} />
         <Kpi label="Paused (bill overdue)" value={String(stats.filter((s) => s.status === "paused").length)} warn={late.length > 0} />
         <Kpi label="On ₹399/month" value={String(stats.filter((s) => s.plan === "monthly").length)} sub="the rest pay 5%" />
+      </Section>
+
+      <Section title="Free plan (first 7 days)">
+        <Kpi label="In free plan" value={String(free.length)} sub={free.length ? `${endingSoon.length} ending in 2 days` : undefined} />
+        <Kpi label="Past free plan" value={String(past.length)} sub="their chosen plan has started" />
+        <Kpi label="Paid Xero at least once" value={String(past.filter((s) => s.paidToXero > 0).length)} sub={`of ${past.length} past free`} />
+        <Kpi label="Stopped using after free" value={String(gone.length)} sub="past free, no orders in 7 days" warn={gone.length > 0} />
       </Section>
 
       <Section title="Orders & prints">
@@ -78,13 +97,19 @@ export default async function AdminOverview() {
         </div>
       </section>
 
-      {(late.length > 0 || noLocation.length > 0 || quiet.length > 0 || leads.length > 0) && (
+      {(late.length > 0 || endingSoon.length > 0 || noLocation.length > 0 || quiet.length > 0 || leads.length > 0) && (
         <section className="card p-4">
           <h2 className="text-sm font-semibold text-ink-2">Needs attention</h2>
           <ul className="mt-2 divide-y divide-line text-sm">
             {late.map((b) => (
               <Row key={b.id} icon={<AlertTriangle size={16} className="text-danger" />} href={`/admin/shops/${b.shop_id}`}>
                 <b>{shopName(b.shop_id)}</b> owes <b>{rupees(b.amount)}</b> ({invoiceLabel(b)}), overdue, so new orders are paused
+              </Row>
+            ))}
+            {endingSoon.map((s) => (
+              <Row key={s.shop.id} icon={<Hourglass size={16} className="text-warn" />} href={`/admin/shops/${s.shop.id}`}>
+                <b>{s.shop.name}</b>&apos;s free plan ends {s.freeLeft === 1 ? "today" : "tomorrow"} · {s.orders} order{s.orders === 1 ? "" : "s"} so far · call{" "}
+                {s.shop.owner_name} ({s.shop.phone})
               </Row>
             ))}
             {noLocation.map((s) => (

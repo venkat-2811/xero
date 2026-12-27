@@ -10,9 +10,9 @@ import { useShop } from "../OwnerContext";
 const CATS: { key: Service["category"]; label: string }[] = [
   { key: "print", label: "Printing (per side)" },
   { key: "lamination", label: "Lamination" },
-  { key: "binding", label: "Binding" },
+  { key: "binding", label: "Binding & finishing" },
   { key: "photo", label: "Photos" },
-  { key: "scan", label: "Scanning" },
+  { key: "scan", label: "Scanning & photocopy" },
   { key: "other", label: "Other services" },
 ];
 const UNITS: Service["unit"][] = ["item", "page", "copy"];
@@ -44,6 +44,12 @@ export default function ServicesPage() {
     }
   };
 
+  const remove = async (s: Service) => {
+    if (!confirm(`Delete “${s.name}”?`)) return;
+    await supabaseBrowser().from("services").delete().eq("id", s.id);
+    load();
+  };
+
   return (
     <div className="mx-auto max-w-3xl px-4 py-6">
       {welcome && (
@@ -62,27 +68,29 @@ export default function ServicesPage() {
         </div>
       )}
       <h1 className="text-2xl font-bold">Services & prices</h1>
-      <p className="text-muted text-sm">Set your own prices. Switch off anything you don&apos;t offer. Changes are live instantly.</p>
+      <p className="text-muted text-sm">Set your own prices. Tap a suggestion to start offering it. Changes are live instantly.</p>
 
       {!list ? (
         <Loader2 className="mt-8 animate-spin text-brand" />
       ) : (
         <div className="mt-5 space-y-4">
           {CATS.map((c) => {
-            const items = list.filter((s) => s.category === c.key);
-            if (!items.length) return null;
+            const all = list.filter((s) => s.category === c.key);
+            const items = all.filter((s) => s.is_active);
+            const off = all.filter((s) => !s.is_active);
+            if (!all.length) return null;
             return (
               <section key={c.key} className="card overflow-hidden">
                 <h2 className="px-4 pt-4 pb-2 text-xs font-semibold tracking-wide text-muted uppercase">{c.label}</h2>
                 <ul className="divide-y divide-line">
                   {items.map((s) => (
-                    <li key={s.id} className={`flex items-center gap-3 px-4 py-3 ${s.is_active ? "" : "opacity-50"}`}>
+                    <li key={s.id} className="flex items-center gap-3 px-4 py-3">
                       <button
-                        onClick={() => patch(s.id, { is_active: !s.is_active })}
-                        className={`relative h-6 w-10 shrink-0 rounded-full transition ${s.is_active ? "bg-brand" : "bg-slate-300"}`}
-                        aria-label={s.is_active ? "Turn off" : "Turn on"}
+                        onClick={() => patch(s.id, { is_active: false })}
+                        className="relative h-6 w-10 shrink-0 rounded-full bg-brand"
+                        aria-label={`Stop offering ${s.name}`}
                       >
-                        <span className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${s.is_active ? "left-[18px]" : "left-0.5"}`} />
+                        <span className="absolute top-0.5 left-[18px] size-5 rounded-full bg-white shadow" />
                       </button>
                       <span className="flex-1 min-w-0 text-[15px] truncate">{s.name}</span>
                       {savedId === s.id && <Check size={16} className="text-brand" />}
@@ -106,11 +114,7 @@ export default function ServicesPage() {
                         <button
                           className="text-muted hover:text-danger"
                           aria-label="Delete"
-                          onClick={async () => {
-                            if (!confirm(`Delete “${s.name}”?`)) return;
-                            await supabaseBrowser().from("services").delete().eq("id", s.id);
-                            load();
-                          }}
+                          onClick={() => remove(s)}
                         >
                           <Trash2 size={16} />
                         </button>
@@ -118,6 +122,18 @@ export default function ServicesPage() {
                     </li>
                   ))}
                 </ul>
+                {off.length > 0 && (
+                  <div className="border-t border-line bg-paper/60 px-4 py-3">
+                    <p className="text-xs text-muted mb-2">Do you also offer these? Tap to add, then set your price.</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {off.map((s) => (
+                        <button key={s.id} className="chip h-auto min-h-9 py-1.5 text-left" onClick={() => patch(s.id, { is_active: true })}>
+                          <Plus size={14} className="mr-1 text-brand shrink-0" /> {s.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </section>
             );
           })}
@@ -138,7 +154,7 @@ export default function ServicesPage() {
             }}
           >
             <h2 className="font-semibold">Add your own service</h2>
-            <p className="text-sm text-muted">e.g. Soft binding, Ration card lamination, Resume typing, Railway ticket booking</p>
+            <p className="text-sm text-muted">e.g. Railway ticket booking, Rental agreement, Ration card lamination</p>
             <div className="mt-3 grid sm:grid-cols-[1fr_140px_110px_110px] gap-2">
               <input className="input" placeholder="Service name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               <select className="input" value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value as Service["category"] })}>

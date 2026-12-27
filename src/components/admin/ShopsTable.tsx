@@ -10,6 +10,8 @@ export type ShopRow = {
   area: string;
   owner: string;
   phone: string;
+  email: string;
+  freeLeft: number;
   plan: string;
   status: "open" | "closed" | "paused";
   joined: string;
@@ -43,16 +45,20 @@ const COLS: { key: keyof ShopRow; label: string; num?: boolean }[] = [
 const inr = (n: number) =>
   "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
 
+type Filter = "all" | "free" | "past free" | "paused";
+const is = (r: ShopRow, k: Filter) =>
+  k === "all" || (k === "free" ? r.freeLeft > 0 : k === "past free" ? r.freeLeft === 0 : r.status === "paused");
+
 export function ShopsTable({ rows }: { rows: ShopRow[] }) {
   const [q, setQ] = useState("");
-  const [status, setStatus] = useState<"all" | ShopRow["status"]>("all");
+  const [status, setStatus] = useState<Filter>("all");
   const [sort, setSort] = useState<keyof ShopRow>("value");
 
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
     return rows
-      .filter((r) => status === "all" || r.status === status)
-      .filter((r) => !s || [r.name, r.area, r.owner, r.phone].some((x) => x.toLowerCase().includes(s)))
+      .filter((r) => is(r, status))
+      .filter((r) => !s || [r.name, r.area, r.owner, r.phone, r.email].some((x) => x.toLowerCase().includes(s)))
       .sort((a, b) => {
         const x = a[sort];
         const y = b[sort];
@@ -65,16 +71,16 @@ export function ShopsTable({ rows }: { rows: ShopRow[] }) {
       <div className="p-4 flex flex-wrap items-center gap-2 border-b border-line">
         <label className="relative flex-1 min-w-[220px]">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-          <input className="input h-10 pl-9 text-sm" placeholder="Search shop, area, owner, phone" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="input h-10 pl-9 text-sm" placeholder="Search shop, area, owner, phone, email" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
         <div className="inline-flex rounded-lg bg-paper border border-line p-0.5">
-          {(["all", "open", "closed", "paused"] as const).map((k) => (
+          {(["all", "free", "past free", "paused"] as const).map((k) => (
             <button
               key={k}
               onClick={() => setStatus(k)}
               className={`h-8 px-3 rounded-md text-sm capitalize ${status === k ? "bg-ink text-white" : "text-ink-2"}`}
             >
-              {k} {k === "all" ? rows.length : rows.filter((r) => r.status === k).length}
+              {k} {rows.filter((r) => is(r, k)).length}
             </button>
           ))}
         </div>
@@ -101,6 +107,7 @@ export function ShopsTable({ rows }: { rows: ShopRow[] }) {
                   </Link>
                   <span className="block text-xs text-muted">
                     {r.area} · {r.owner} · {r.phone}
+                    {r.email && ` · ${r.email}`}
                     {!r.onMap && <span className="text-warn"> · no location</span>}
                   </span>
                 </td>
@@ -113,7 +120,16 @@ export function ShopsTable({ rows }: { rows: ShopRow[] }) {
                     {r.status}
                   </span>
                 </td>
-                <td className="px-3 py-2.5 whitespace-nowrap">{r.plan}</td>
+                <td className="px-3 py-2.5 whitespace-nowrap">
+                  {r.freeLeft > 0 ? (
+                    <>
+                      <span className="pill bg-mint text-brand-dark">Free · {r.freeLeft} day{r.freeLeft > 1 ? "s" : ""} left</span>
+                      <span className="block text-xs text-muted mt-0.5">then {r.plan}</span>
+                    </>
+                  ) : (
+                    r.plan
+                  )}
+                </td>
                 <td className="px-3 py-2.5 text-right tabular-nums">{r.orders}</td>
                 <td className="px-3 py-2.5 text-right tabular-nums">{r.pages.toLocaleString("en-IN")}</td>
                 <td className="px-3 py-2.5 text-right tabular-nums font-medium">{inr(r.value)}</td>

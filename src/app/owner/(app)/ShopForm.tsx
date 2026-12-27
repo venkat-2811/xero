@@ -4,7 +4,7 @@ import { useState } from "react";
 import { CheckCircle2, Loader2, LocateFixed } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import type { Shop } from "@/lib/types";
-import { COMMISSION_PCT, MONTHLY_PLAN_PRICE, PLAN_BREAK_EVEN, type Plan } from "@/lib/config";
+import { COMMISSION_PCT, FREE_DAYS, MONTHLY_PLAN_PRICE, PLAN_BREAK_EVEN, type Plan } from "@/lib/config";
 import { rupees } from "@/lib/pricing";
 
 type Form = {
@@ -173,7 +173,9 @@ export function ShopForm({
       {!initial && (
         <div className="card p-5 space-y-3">
           <h2 className="font-semibold">Choose your Xero plan</h2>
-          <p className="text-sm text-muted -mt-1">Your customers always pay you directly. You can switch plans later.</p>
+          <p className="text-sm text-muted -mt-1">
+            <b className="text-brand-dark">Your first {FREE_DAYS} days are free.</b> After that, the plan you pick here starts. You can change it any time.
+          </p>
           <div className="grid sm:grid-cols-2 gap-2">
             {(
               [

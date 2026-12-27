@@ -47,7 +47,7 @@ export default function SignupPage() {
       }}
     >
       <h1 className="text-3xl font-bold">Put your shop on Xero</h1>
-      <p className="mt-1 text-muted">Free forever for walk-in orders. Takes 3 minutes.</p>
+      <p className="mt-1 text-muted">Free for your first 7 days. Takes 3 minutes.</p>
       <div className="mt-6 space-y-3">
         <div>
           <label className="label" htmlFor="e">Email</label>

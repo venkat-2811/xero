@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 import { ExternalLink, IndianRupee, ListOrdered, Loader2, LogOut, QrCode, Receipt, Settings, Tags } from "lucide-react";
 import { rupees } from "@/lib/pricing";
+import { freeDaysLeft, fmtDate } from "@/lib/billing-shared";
 import { Logo } from "@/components/Logo";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import type { Shop } from "@/lib/types";
@@ -135,6 +136,7 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         {bill && path !== "/owner/billing" && <BillBanner bill={bill} />}
+        {!bill && shop && path !== "/owner/billing" && <FreeBanner startsOn={shop.billing_starts_on} />}
         <div className="pb-20 md:pb-0">{children}</div>
         {shop && (
           <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-line grid grid-cols-5 pb-[env(safe-area-inset-bottom)] no-print">
@@ -153,6 +155,23 @@ export function OwnerProvider({ children }: { children: React.ReactNode }) {
         )}
       </div>
     </OwnerCtx.Provider>
+  );
+}
+
+function FreeBanner({ startsOn }: { startsOn?: string }) {
+  const left = startsOn ? freeDaysLeft(startsOn) : 0;
+  if (!left) return null;
+  return (
+    <div className="no-print bg-mint text-brand-dark">
+      <div className="mx-auto max-w-6xl px-4 py-2 flex flex-wrap items-center gap-x-3 text-sm">
+        <span className="flex-1 font-medium">
+          Free plan: {left === 1 ? "last day today" : `${left} days left`}. No Xero fee on orders until {fmtDate(startsOn!, { day: "numeric", month: "short" })}.
+        </span>
+        <Link href="/owner/billing" className="underline underline-offset-2">
+          See plans
+        </Link>
+      </div>
+    </div>
   );
 }
 

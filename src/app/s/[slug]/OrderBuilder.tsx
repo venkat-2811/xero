@@ -6,10 +6,12 @@ import {
   AlertCircle,
   Camera,
   ChevronRight,
+  ChevronDown,
   CreditCard,
   Smartphone,
   FileText,
   Globe,
+  MessageCircle,
   Home,
   IdCard,
   Image as ImageIcon,
@@ -18,30 +20,24 @@ import {
   Plus,
   ShieldCheck,
   Store,
-  Trash2,
   Type,
   Users,
 } from "lucide-react";
 import { LogoMark } from "@/components/Logo";
 import { Sheet, Stepper } from "@/components/Sheet";
 import { supabaseBrowser } from "@/lib/supabase/browser";
-import { findPrintService, parsePageRange, rupees, round2 } from "@/lib/pricing";
+import { findPrintService, isFinishing, parsePageRange, rupees, round2 } from "@/lib/pricing";
 import { MAX_FILE_MB, type PaymentMethod } from "@/lib/config";
 import { payWithRazorpay } from "@/lib/razorpay-client";
 import type { PrintSettings, PublicShop, Service } from "@/lib/types";
-import { FriendlyError, idCardToPdf, imagesToPdf, readPdf, textToPdf } from "@/lib/pdf-client";
+import { FriendlyError, LockedPdfError, idCardToPdf, imagesToPdf, pagesPerSide, readPdf, textToPdf } from "@/lib/pdf-client";
+import { clearSharedFiles, rememberShop, sharedFiles } from "@/lib/share-inbox";
+import { WhatsAppSheet } from "@/components/WhatsAppSheet";
 import { WebImageSheet } from "./WebImageSheet";
-
-type SourceKind = "upload" | "photo" | "text" | "web" | "idcard";
-type CartFile = {
-  id: string;
-  name: string;
-  kind: SourceKind;
-  bytes: Uint8Array;
-  pages: number;
-  preview?: string;
-  settings: PrintSettings;
-};
+import { FileCard, type PickMode } from "./FileCard";
+import { PagePicker } from "./PagePicker";
+import { PasswordSheet } from "./PasswordSheet";
+import { price, priceFile, shortName, type CartFile, type SourceKind } from "./cart";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -73,28 +69,36 @@ export default function OrderBuilder({
   const [svcQty, setSvcQty] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [sheet, setSheet] = useState<null | "text" | "web" | "idcard" | "checkout">(null);
+  const [sheet, setSheet] = useState<null | "text" | "web" | "idcard" | "whatsapp" | "checkout">(null);
+  const [picking, setPicking] = useState<{ id: string; mode: PickMode } | null>(null);
+  const [locked, setLocked] = useState<File[]>([]);
+  const [together, setTogether] = useState<string[]>([]); // binding for all files as one book
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
 
   const hasColor = !!findPrintService(services, { color: true, duplex: false, paper: "A4" });
   const hasBW = !!findPrintService(services, { color: false, duplex: false, paper: "A4" });
-  const hasA3 = !!findPrintService(services, { color: false, duplex: false, paper: "A3" }) ||
-    !!findPrintService(services, { color: true, duplex: false, paper: "A3" });
   const extraServices = services.filter((s) => s.category !== "print");
+  const finishing = services.filter(isFinishing);
+  const binding = services.filter((s) => s.category === "binding");
   const onlineReady = paymentMethods.includes("online");
   const cashOk = walkin && paymentMethods.includes("counter");
-  // From home you can only order once online payment is live; cash is for people inside the shop.
-  const remoteBlocked = !walkin && (!shop.accepts_remote || !onlineReady);
+  const upiOk = paymentMethods.includes("upi");
+  // From home you pay before coming (the shop's UPI, or online); cash is for people inside the shop.
+  const canPay = onlineReady || upiOk || cashOk;
+  const remoteBlocked = !walkin && (!shop.accepts_remote || !canPay);
   const blocked = paused || remoteBlocked;
 
   const defaultSettings = useCallback(
     (kind: SourceKind): PrintSettings => ({
       color: hasColor && (kind === "photo" || kind === "web" ? true : !hasBW),
+      colorRange: "",
       duplex: false,
       paper: "A4",
       copies: 1,
       range: "",
+      perSide: 1,
+      finish: [],
     }),
     [hasColor, hasBW]
   );
@@ -105,8 +109,20 @@ export default function OrderBuilder({
         setError(`“${f.name}” is bigger than ${MAX_FILE_MB} MB. Try a smaller file.`);
         return;
       }
-      setFiles((xs) => [...xs, { ...f, id: uid(), settings: { ...defaultSettings(f.kind), ...f.settings } }]);
+      const id = uid();
+      setFiles((xs) => [...xs, { ...f, id, settings: { ...defaultSettings(f.kind), ...f.settings } }]);
       setError("");
+      if (f.kind === "upload" && !f.preview) {
+        // show the first page, so it's easy to tell files apart
+        import("@/lib/pdf-view")
+          .then(async (m) => {
+            const doc = await m.openPdf(f.bytes);
+            const preview = await m.pageThumb(doc, 0, 120);
+            void doc.destroy();
+            setFiles((xs) => xs.map((x) => (x.id === id ? { ...x, preview } : x)));
+          })
+          .catch(() => {});
+      }
     },
     [defaultSettings]
   );
@@ -131,9 +147,15 @@ export default function OrderBuilder({
         const images = arr.filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|gif)$/i.test(f.name));
         const pdfs = arr.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
         const other = arr.filter((f) => !images.includes(f) && !pdfs.includes(f));
+        const problems: string[] = [];
         for (const p of pdfs) {
-          const { bytes, pages } = await readPdf(p);
-          addFile({ name: p.name, kind: "upload", bytes, pages });
+          try {
+            const { bytes, pages } = await readPdf(p);
+            addFile({ name: p.name, kind: "upload", bytes, pages });
+          } catch (e) {
+            if (e instanceof LockedPdfError) setLocked((xs) => [...xs, p]);
+            else problems.push(`${p.name}: ${e instanceof FriendlyError ? e.message : "couldn't be read."}`);
+          }
         }
         if (images.length) {
           const { bytes, pages } = await imagesToPdf(images);
@@ -146,14 +168,28 @@ export default function OrderBuilder({
           });
         }
         if (other.length) {
-          throw new FriendlyError(
-            `${other.map((o) => o.name).join(", ")}: Word/PowerPoint files aren't supported yet. Save them as PDF and add again.`
+          problems.push(
+            `${other.map((o) => o.name).join(", ")}: only PDFs and photos work for now. Open the file, choose Print → Save as PDF, then add it.`
           );
         }
+        if (problems.length) throw new FriendlyError(problems.join(" "));
         void fromCamera;
       }),
     [addFile, run]
   );
+
+  // Files shared from WhatsApp are waiting on the phone: add them once.
+  const tookShared = useRef(false);
+  useEffect(() => {
+    rememberShop({ slug: shop.slug, name: shop.name, qr: walkin });
+    if (tookShared.current) return;
+    tookShared.current = true;
+    sharedFiles().then(async (list) => {
+      if (!list.length) return;
+      await handlePicked(list);
+      await clearSharedFiles();
+    });
+  }, [handlePicked, shop.slug, shop.name, walkin]);
 
   // Ctrl+V / paste a copied image anywhere on the page
   useEffect(() => {
@@ -168,28 +204,47 @@ export default function OrderBuilder({
     return () => window.removeEventListener("paste", onPaste);
   }, [handlePicked, sheet]);
 
-  const priced = useMemo(
-    () =>
-      files.map((f) => {
-        const pages = parsePageRange(f.settings.range, f.pages);
-        const svc = findPrintService(services, f.settings);
-        const sides = pages ? pages.length * f.settings.copies : 0;
-        return { file: f, pages, svc, sides, amount: svc ? round2(sides * svc.price) : 0 };
-      }),
-    [files, services]
-  );
+  const priced = useMemo(() => files.map((f) => priceFile(f, services)), [files, services]);
 
   const svcLines = extraServices
     .filter((s) => (svcQty[s.id] ?? 0) > 0)
     .map((s) => ({ svc: s, qty: svcQty[s.id], amount: round2(svcQty[s.id] * s.price) }));
 
-  const subtotal = round2(priced.reduce((a, p) => a + p.amount, 0) + svcLines.reduce((a, l) => a + l.amount, 0));
-  const total = subtotal;
-  const invalid = priced.some((p) => !p.pages || !p.svc);
+  // one book per set: if every file has the same number of copies, that many books
+  const books = files.length && files.every((f) => f.settings.copies === files[0].settings.copies) ? files[0].settings.copies : 1;
+  const togetherLines =
+    files.length > 1
+      ? binding.filter((s) => together.includes(s.id)).map((s) => ({ svc: s, qty: books, amount: round2(books * s.price) }))
+      : [];
+
+  const total = round2([...priced, ...svcLines, ...togetherLines].reduce((a, x) => a + x.amount, 0));
+  const invalid = priced.some((p) => !p.ok);
   const itemCount = files.length + svcLines.length;
 
+  /** Applies a change and drops combinations that can't be printed. */
+  const withSettings = (f: CartFile, patch: Partial<PrintSettings>): CartFile => {
+    const next = { ...f, settings: { ...f.settings, ...patch } };
+    if (priceFile(next, services).sides < 2 || next.settings.colorRange) next.settings.duplex = false;
+    return next;
+  };
   const update = (id: string, patch: Partial<PrintSettings>) =>
-    setFiles((xs) => xs.map((f) => (f.id === id ? { ...f, settings: { ...f.settings, ...patch } } : f)));
+    setFiles((xs) => xs.map((f) => (f.id === id ? withSettings(f, patch) : f)));
+  const move = (i: number, by: -1 | 1) =>
+    setFiles((xs) => {
+      const n = [...xs];
+      [n[i], n[i + by]] = [n[i + by], n[i]];
+      return n;
+    });
+  const applyToAll = () =>
+    setFiles((xs) => {
+      // page choices belong to each file; everything else is copied
+      const { color, duplex, paper, copies, perSide, finish } = xs[0].settings;
+      return xs.map((f, i) => {
+        if (i === 0) return f;
+        const ps = f.pages > 1 ? perSide : 1;
+        return withSettings(f, { color, duplex, paper, copies, perSide: ps, finish: [...finish], ...(ps > 1 ? { colorRange: "" } : {}) });
+      });
+    });
 
   return (
     <main className="min-h-dvh bg-paper pb-32">
@@ -235,7 +290,7 @@ export default function OrderBuilder({
         {!paused && remoteBlocked && (
           <Banner tone="warn">
             {shop.accepts_remote
-              ? "Ordering from home is coming soon (online payment). For now, visit the shop and scan the Xero QR on the counter to order and pay cash."
+              ? "This shop can't take payment from home yet. Visit the shop and scan the Xero QR on the counter to order."
               : "This shop takes orders only inside the shop. Scan the QR on their counter."}
           </Banner>
         )}
@@ -276,11 +331,23 @@ export default function OrderBuilder({
               }
             />
           </div>
+          <button
+            type="button"
+            onClick={() => setSheet("whatsapp")}
+            className="mt-2 flex w-full items-center gap-3 rounded-xl border border-line bg-white px-3.5 py-3 text-left transition hover:border-brand/40 hover:bg-mint-2 active:scale-[.99]"
+          >
+            <MessageCircle size={22} className="text-brand shrink-0" />
+            <span className="flex-1">
+              <span className="block text-sm font-semibold">Files are in WhatsApp?</span>
+              <span className="block text-xs text-muted">Share them straight to Xero</span>
+            </span>
+            <ChevronRight size={18} className="text-muted" />
+          </button>
           <input
             ref={fileInput}
             type="file"
             multiple
-            accept="application/pdf,image/*,.doc,.docx,.ppt,.pptx"
+            accept="application/pdf,image/*"
             hidden
             onChange={(e) => {
               if (e.target.files?.length) handlePicked(e.target.files);
@@ -311,116 +378,83 @@ export default function OrderBuilder({
         </section>
 
         {/* Cart */}
-        {priced.map(({ file: f, pages, svc, amount }) => (
-          <section key={f.id} className="card p-4 animate-pop">
-            <div className="flex items-start gap-3">
-              <div className="size-12 shrink-0 rounded-xl bg-paper border border-line overflow-hidden grid place-items-center text-ink-2">
-                {f.preview ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={f.preview} alt="" className="size-full object-cover" />
-                ) : f.kind === "text" ? (
-                  <Type size={20} />
-                ) : f.kind === "idcard" ? (
-                  <IdCard size={20} />
-                ) : (
-                  <FileText size={20} />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="font-medium truncate">{f.name}</p>
-                <p className="text-sm text-muted">
-                  {f.pages} page{f.pages > 1 ? "s" : ""}
-                  {pages && pages.length !== f.pages && ` · printing ${pages.length}`}
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="font-semibold">{rupees(amount)}</p>
-                <button
-                  onClick={() => setFiles((xs) => xs.filter((x) => x.id !== f.id))}
-                  className="mt-1 text-muted hover:text-danger"
-                  aria-label={`Remove ${f.name}`}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <Seg
-                options={[
-                  { v: false, l: "B/W", disabled: !hasBW },
-                  { v: true, l: "Colour", disabled: !hasColor },
-                ]}
-                value={f.settings.color}
-                onChange={(v) => update(f.id, { color: v })}
-              />
-              <Seg
-                options={[
-                  { v: false, l: "One side" },
-                  { v: true, l: "Both sides", disabled: f.pages < 2 },
-                ]}
-                value={f.settings.duplex}
-                onChange={(v) => update(f.id, { duplex: v })}
-              />
-              {hasA3 && (
-                <Seg
-                  options={[
-                    { v: "A4", l: "A4" },
-                    { v: "A3", l: "A3" },
-                  ]}
-                  value={f.settings.paper}
-                  onChange={(v) => update(f.id, { paper: v as "A4" | "A3" })}
-                />
-              )}
-              <div className="flex items-center justify-between rounded-lg border border-line px-3 h-9">
-                <span className="text-sm text-ink-2">Copies</span>
-                <Stepper value={f.settings.copies} min={1} onChange={(v) => update(f.id, { copies: v })} />
-              </div>
-            </div>
-
-            {f.pages > 1 && (
-              <div className="mt-2">
-                <input
-                  className={`input h-10 text-sm ${pages ? "" : "border-danger focus:border-danger focus:ring-red-100"}`}
-                  placeholder={`Pages: all ${f.pages}  (or e.g. 1-3, 5)`}
-                  value={f.settings.range}
-                  onChange={(e) => update(f.id, { range: e.target.value })}
-                  inputMode="text"
-                />
-              </div>
-            )}
-            {svc && pages && (
-              <p className="mt-2 text-xs text-muted">
-                {pages.length} page{pages.length > 1 ? "s" : ""} × {f.settings.copies} cop
-                {f.settings.copies > 1 ? "ies" : "y"} × {rupees(svc.price)} ({svc.name})
-              </p>
-            )}
-            {!svc && <p className="mt-2 text-xs text-danger">This shop doesn&apos;t offer this print type.</p>}
-            {!pages && <p className="mt-2 text-xs text-danger">Check the page numbers (this file has {f.pages}).</p>}
-          </section>
+        {files.length > 1 && (
+          <p className="px-1 text-sm text-ink-2">
+            Prints in this order, 1 to {files.length}. Use the arrows to change it.
+          </p>
+        )}
+        {priced.map((item, i) => (
+          <FileCard
+            key={item.file.id}
+            item={item}
+            index={i}
+            count={files.length}
+            services={services}
+            finishing={finishing}
+            onChange={(patch) => update(item.file.id, patch)}
+            onMove={(by) => move(i, by)}
+            onRemove={() => setFiles((xs) => xs.filter((x) => x.id !== item.file.id))}
+            onPick={(mode) => setPicking({ id: item.file.id, mode })}
+            onApplyAll={applyToAll}
+          />
         ))}
+
+        {files.length > 1 && binding.length > 0 && (
+          <section className="card p-4">
+            <h2 className="font-semibold">Put all {files.length} files together?</h2>
+            <p className="text-sm text-muted">The shop joins them in the order above.</p>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {binding.map((s) => {
+                const on = together.includes(s.id);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className="chip h-auto min-h-9 py-1.5"
+                    data-on={on}
+                    onClick={() => setTogether(on ? together.filter((x) => x !== s.id) : [...together, s.id])}
+                  >
+                    {shortName(s)} <span className={`ml-1.5 ${on ? "text-white/70" : "text-muted"}`}>{price(s.price, rupees)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Other services */}
         {extraServices.length > 0 && (
           <section className="card p-4">
-            <h2 className="font-semibold">Add services</h2>
-            <p className="text-sm text-muted">Lamination, binding, photos and more — prices set by the shop.</p>
+            <h2 className="font-semibold">Other services</h2>
+            <p className="text-sm text-muted">
+              {finishing.length > 0 && files.length > 0
+                ? "To bind or laminate a file above, use its own options."
+                : "For papers and cards you're bringing with you."}
+            </p>
             {Object.entries(
               extraServices.reduce<Record<string, Service[]>>((acc, s) => {
                 (acc[s.category] ??= []).push(s);
                 return acc;
               }, {})
             ).map(([cat, list]) => (
-              <div key={cat} className="mt-4">
-                <p className="text-xs font-semibold tracking-wide text-muted uppercase">{CATEGORY_LABEL[cat] ?? cat}</p>
-                <ul className="mt-1 divide-y divide-line">
+              <details key={cat} className="group border-b border-line last:border-0">
+                <summary className="flex cursor-pointer list-none items-center gap-2 py-3 [&::-webkit-details-marker]:hidden">
+                  <span className="font-medium">{CATEGORY_LABEL[cat] ?? cat}</span>
+                  <span className="flex-1 text-sm text-muted">
+                    {list.some((x) => (svcQty[x.id] ?? 0) > 0)
+                      ? `${list.filter((x) => (svcQty[x.id] ?? 0) > 0).length} added`
+                      : `from ${price(Math.min(...(list.some((x) => x.price > 0) ? list.filter((x) => x.price > 0) : list).map((x) => x.price)), rupees)}`}
+                  </span>
+                  <ChevronDown size={18} className="text-muted transition group-open:rotate-180" />
+                </summary>
+                <ul className="divide-y divide-line pb-2">
                   {list.map((s) => (
                     <li key={s.id} className="flex items-center justify-between gap-3 py-2.5">
                       <div className="min-w-0">
                         <p className="text-[15px] truncate">{s.name}</p>
                         <p className="text-sm text-muted">
-                          {rupees(s.price)}
-                          {s.unit !== "item" && ` / ${s.unit}`}
+                          {price(s.price, rupees)}
+                          {s.unit !== "item" && s.price > 0 && ` / ${s.unit}`}
                         </p>
                       </div>
                       {(svcQty[s.id] ?? 0) > 0 ? (
@@ -436,7 +470,7 @@ export default function OrderBuilder({
                     </li>
                   ))}
                 </ul>
-              </div>
+              </details>
             ))}
           </section>
         )}
@@ -461,7 +495,7 @@ export default function OrderBuilder({
             </div>
             <button
               className="btn-primary btn-lg"
-              disabled={invalid || !!busy || blocked || (!onlineReady && !cashOk)}
+              disabled={invalid || !!busy || blocked || !canPay}
               onClick={() => setSheet("checkout")}
             >
               Continue <ChevronRight size={18} />
@@ -504,6 +538,30 @@ export default function OrderBuilder({
         }}
       />
 
+      <WhatsAppSheet open={sheet === "whatsapp"} onClose={() => setSheet(null)} onPickFiles={() => fileInput.current?.click()} />
+
+      {picking && files.some((f) => f.id === picking.id) && (
+        <PagePicker
+          key={picking.id + picking.mode}
+          file={files.find((f) => f.id === picking.id)!}
+          mode={picking.mode}
+          onClose={() => setPicking(null)}
+          onSave={(patch) => update(picking.id, patch)}
+        />
+      )}
+
+      {locked[0] && (
+        <PasswordSheet
+          key={locked.length + locked[0].name}
+          file={locked[0]}
+          onClose={() => setLocked((xs) => xs.slice(1))}
+          onUnlocked={({ bytes, pages }) => {
+            addFile({ name: locked[0].name, kind: "upload", bytes, pages });
+            setLocked((xs) => xs.slice(1));
+          }}
+        />
+      )}
+
       <CheckoutSheet
         open={sheet === "checkout"}
         onClose={() => setSheet(null)}
@@ -512,22 +570,39 @@ export default function OrderBuilder({
         methods={paymentMethods}
         total={total}
         lines={[
-          ...priced.map((p) => ({
-            label: `${p.file.name} · ${p.pages?.length ?? 0}p × ${p.file.settings.copies} · ${p.file.settings.color ? "Colour" : "B/W"}${p.file.settings.duplex ? " · both sides" : ""}`,
-            amount: p.amount,
-          })),
+          ...priced.flatMap((p, i) => [
+            {
+              label: `${files.length > 1 ? `${i + 1}. ` : ""}${p.file.name} · ${p.parts
+                .map((x) => `${x.sides} ${x.color ? "colour" : "B/W"}`)
+                .join(" + ")}${p.file.settings.copies > 1 ? ` × ${p.file.settings.copies}` : ""}${p.file.settings.duplex ? " · both sides" : ""}`,
+              amount: p.printAmount,
+            },
+            ...p.finish.map((x) => ({ label: `   ${x.svc.name}${x.qty > 1 ? ` × ${x.qty}` : ""}`, amount: x.amount })),
+          ]),
+          ...togetherLines.map((l) => ({ label: `All files together · ${l.svc.name}${l.qty > 1 ? ` × ${l.qty}` : ""}`, amount: l.amount })),
           ...svcLines.map((l) => ({ label: `${l.svc.name} × ${l.qty}`, amount: l.amount })),
         ]}
         onPlace={async (customer, payment, note, setProgress) => {
           const sb = supabaseBrowser();
           setProgress("Starting your order…");
+          // "2 or 4 pages per side" is laid out here, so the shop gets a file that's ready to print
+          const ready: { bytes: Uint8Array; laidOut: boolean }[] = [];
+          for (const f of files) {
+            const n = f.settings.perSide;
+            if (n === 1) ready.push({ bytes: f.bytes, laidOut: false });
+            else {
+              const out = await pagesPerSide(f.bytes, parsePageRange(f.settings.range, f.pages) ?? [], n);
+              if (out.bytes.byteLength > MAX_FILE_MB * 1024 * 1024) throw new FriendlyError(`“${f.name}” gets too big with ${n} pages per side. Choose 1 (normal) for it.`);
+              ready.push({ bytes: out.bytes, laidOut: true });
+            }
+          }
           const prep = await postJson("/api/orders/prepare", { slug: shop.slug, count: files.length });
           for (let i = 0; i < files.length; i++) {
             setProgress(`Uploading ${i + 1} of ${files.length}…`);
             const up = prep.uploads[i];
             const { error } = await sb.storage
               .from("jobs")
-              .uploadToSignedUrl(up.path, up.token, new Blob([files[i].bytes as BlobPart], { type: "application/pdf" }), {
+              .uploadToSignedUrl(up.path, up.token, new Blob([ready[i].bytes as BlobPart], { type: "application/pdf" }), {
                 contentType: "application/pdf",
               });
             if (error) throw new FriendlyError(`Upload failed for “${files[i].name}”. Check your internet and try again.`);
@@ -544,13 +619,19 @@ export default function OrderBuilder({
               path: prep.uploads[i].path,
               name: f.name,
               source_kind: f.kind,
-              range: f.settings.range,
+              range: ready[i].laidOut ? "" : f.settings.range,
               color: f.settings.color,
+              color_range: ready[i].laidOut ? "" : f.settings.colorRange,
+              per_side: f.settings.perSide,
+              finish: f.settings.finish,
               duplex: f.settings.duplex,
               paper: f.settings.paper,
               copies: f.settings.copies,
             })),
-            services: svcLines.map((l) => ({ id: l.svc.id, qty: l.qty })),
+            services: [
+              ...togetherLines.map((l) => ({ id: l.svc.id, qty: l.qty, all: true })),
+              ...svcLines.map((l) => ({ id: l.svc.id, qty: l.qty })),
+            ],
           });
           try {
             const saved = JSON.parse(localStorage.getItem("xero_orders") || "[]");
@@ -586,34 +667,6 @@ function Tile({ icon, label, sub, onClick }: { icon: React.ReactNode; label: str
       <span className="text-sm font-semibold text-ink leading-tight">{label}</span>
       <span className="text-[11px] text-muted leading-tight">{sub}</span>
     </button>
-  );
-}
-
-function Seg<T extends string | boolean>({
-  options,
-  value,
-  onChange,
-}: {
-  options: { v: T; l: string; disabled?: boolean }[];
-  value: T;
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="grid grid-cols-2 gap-1 rounded-lg bg-paper border border-line p-0.5">
-      {options.map((o) => (
-        <button
-          key={String(o.v)}
-          type="button"
-          disabled={o.disabled}
-          onClick={() => onChange(o.v)}
-          className={`h-8 rounded-md text-sm font-medium transition disabled:opacity-35 ${
-            value === o.v ? "bg-ink text-white shadow-sm" : "text-ink-2"
-          }`}
-        >
-          {o.l}
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -924,8 +977,8 @@ function CheckoutSheet({
         <div className="rounded-xl bg-paper border border-line p-3 text-sm">
           {lines.map((l, i) => (
             <div key={i} className="flex justify-between gap-3 py-0.5">
-              <span className="text-ink-2 truncate">{l.label}</span>
-              <span className="tabular-nums">{rupees(l.amount)}</span>
+              <span className="text-ink-2 truncate whitespace-pre">{l.label}</span>
+              <span className="tabular-nums">{price(l.amount, rupees)}</span>
             </div>
           ))}
           <div className="mt-2 pt-2 border-t border-line flex justify-between font-semibold">

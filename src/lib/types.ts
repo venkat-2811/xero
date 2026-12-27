@@ -16,9 +16,12 @@ export type Shop = {
   accepts_remote: boolean;
   accepts_counter: boolean;
   razorpay_account_id?: string | null;
+  billing_starts_on?: string;
 };
 
-export type PublicShop = Omit<Shop, "owner_id" | "razorpay_account_id">;
+export type PublicShop = Omit<Shop, "owner_id" | "razorpay_account_id" | "billing_starts_on">;
+
+export type Paper = "A4" | "A3" | "Legal";
 
 export type Service = {
   id: string;
@@ -78,19 +81,27 @@ export type OrderItem = {
   printed_pages: number | null;
   color: boolean;
   duplex: boolean;
-  paper: "A4" | "A3";
+  paper: Paper;
   copies: number;
   service_id: string | null;
   service_name: string | null;
   qty: number;
   unit_price: number;
   amount: number;
+  detail: string | null;
 };
 
 export type PrintSettings = {
+  /** Everything in colour. Ignored for the pages when colorRange is set. */
   color: boolean;
+  /** "Some pages": these pages print in colour and the rest in B/W. Empty = not used. */
+  colorRange: string;
   duplex: boolean;
-  paper: "A4" | "A3";
+  paper: Paper;
   copies: number;
   range: string;
+  /** Pages of the document placed on each side of paper. */
+  perSide: 1 | 2 | 4;
+  /** Finishing for this document: ids of binding / lamination services. */
+  finish: string[];
 };

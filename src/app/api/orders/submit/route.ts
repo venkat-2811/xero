@@ -3,10 +3,10 @@ import { PDFDocument } from "pdf-lib";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { loadOrderForCustomer, paymentMethodsFor } from "@/lib/server-utils";
 import { createOrder, payoutMode, razorpayKeyId } from "@/lib/razorpay";
-import { findPrintService, parsePageRange, round2 } from "@/lib/pricing";
+import { findPrintService, finishQty, isFinishing, round2, splitByColor } from "@/lib/pricing";
 import { COMMISSION_PCT, type PaymentMethod } from "@/lib/config";
 import { getPlanPeriods, istDate, isShopPaused, planOn } from "@/lib/billing";
-import type { Service } from "@/lib/types";
+import type { Paper, Service } from "@/lib/types";
 
 export const maxDuration = 60;
 
@@ -16,9 +16,12 @@ type FileIn = {
   source_kind: "upload" | "photo" | "text" | "web" | "idcard";
   range: string;
   color: boolean;
+  color_range?: string; // "some pages in colour": these pages, the rest in B/W
   duplex: boolean;
-  paper: "A4" | "A3";
+  paper: Paper;
   copies: number;
+  per_side?: number; // pages the customer's browser already placed on each side
+  finish?: string[]; // binding / lamination for this document
 };
 
 // Step 2: verify the uploaded files and work out the price on the server.
@@ -60,23 +63,21 @@ export async function POST(req: Request) {
   }
 
   const files: FileIn[] = Array.isArray(b.files) ? b.files.slice(0, 30) : [];
-  const svcIn: { id: string; qty: number }[] = Array.isArray(b.services) ? b.services.slice(0, 30) : [];
+  const svcIn: { id: string; qty: number; all?: boolean }[] = Array.isArray(b.services) ? b.services.slice(0, 30) : [];
   if (!files.length && !svcIn.length) return bad("Add at least one file or service.");
 
   const prefix = `${order.shop_id}/${order.id}/`;
   const items: Record<string, unknown>[] = [];
+  const finishing: Record<string, unknown>[] = [];
   let position = 0;
 
   for (const f of files) {
     if (typeof f.path !== "string" || !f.path.startsWith(prefix) || f.path.includes("..")) return bad("Invalid file.");
-    const settings = {
-      color: !!f.color,
-      duplex: !!f.duplex,
-      paper: f.paper === "A3" ? ("A3" as const) : ("A4" as const),
-    };
+    const paper: Paper = f.paper === "A3" || f.paper === "Legal" ? f.paper : "A4";
+    const colorRange = String(f.color_range ?? "").slice(0, 2000);
+    // a sheet can't be half on the colour printer and half on the B/W one
+    const duplex = !!f.duplex && !colorRange.trim();
     const copies = Math.min(500, Math.max(1, Math.floor(Number(f.copies) || 1)));
-    const svc = findPrintService(services, settings);
-    if (!svc) return bad(`The shop doesn't offer ${settings.color ? "colour" : "B/W"} ${settings.paper} printing.`);
 
     const { data: blob, error } = await db.storage.from("jobs").download(f.path);
     if (error || !blob) return bad(`“${f.name}” didn't finish uploading. Please try again.`);
@@ -87,30 +88,59 @@ export async function POST(req: Request) {
     } catch {
       return bad(`“${f.name}” couldn't be read.`);
     }
-    const range = String(f.range ?? "").slice(0, 100);
-    const pages = parsePageRange(range, pageCount);
-    if (!pages) return bad(`Page range for “${f.name}” is invalid (it has ${pageCount} pages).`);
+    const range = String(f.range ?? "").slice(0, 2000);
+    const parts = splitByColor({ color: !!f.color, colorRange, range }, pageCount);
+    if (!parts) return bad(`Page numbers for “${f.name}” are invalid (it has ${pageCount} pages).`);
+    const fileName = String(f.name ?? "file").slice(0, 120);
+    const perSide = f.per_side === 2 || f.per_side === 4 ? f.per_side : 1;
 
-    const sides = pages.length * copies;
-    items.push({
-      order_id: order.id,
-      position: position++,
-      kind: "file",
-      file_path: f.path,
-      file_name: String(f.name ?? "file").slice(0, 120),
-      source_kind: ["upload", "photo", "text", "web", "idcard"].includes(f.source_kind) ? f.source_kind : "upload",
-      page_count: pageCount,
-      page_range: range.trim() || null,
-      printed_pages: pages.length,
-      ...settings,
-      copies,
-      service_id: svc.id,
-      service_name: svc.name,
-      qty: sides,
-      unit_price: svc.price,
-      amount: round2(sides * svc.price),
-    });
+    // B/W and colour pages of the same document become two lines with the same position
+    for (const part of parts) {
+      const svc = findPrintService(services, { color: part.color, duplex, paper });
+      if (!svc) return bad(`The shop doesn't offer ${part.color ? "colour" : "B/W"} ${paper} printing.`);
+      const sides = part.pages.length * copies;
+      items.push({
+        order_id: order.id,
+        position,
+        kind: "file",
+        file_path: f.path,
+        file_name: fileName,
+        source_kind: ["upload", "photo", "text", "web", "idcard"].includes(f.source_kind) ? f.source_kind : "upload",
+        page_count: pageCount,
+        page_range: part.range || null,
+        printed_pages: part.pages.length,
+        color: part.color,
+        duplex,
+        paper,
+        copies,
+        service_id: svc.id,
+        service_name: svc.name,
+        qty: sides,
+        unit_price: svc.price,
+        amount: round2(sides * svc.price),
+        detail: perSide > 1 ? `${perSide} pages on each side` : null,
+      });
+    }
+    position++;
+
+    const printed = parts.reduce((a, p) => a + p.pages.length, 0);
+    for (const id of Array.isArray(f.finish) ? [...new Set(f.finish)].slice(0, 10) : []) {
+      const svc = services.find((x) => x.id === id && isFinishing(x));
+      if (!svc) return bad("A service you picked is no longer available.");
+      const qty = finishQty(svc, printed, duplex, copies);
+      finishing.push({
+        order_id: order.id,
+        kind: "service",
+        service_id: svc.id,
+        service_name: svc.name,
+        qty,
+        unit_price: svc.price,
+        amount: round2(qty * svc.price),
+        detail: `for ${fileName}`,
+      });
+    }
   }
+  for (const f of finishing) items.push({ ...f, position: position++ });
 
   for (const s of svcIn) {
     const svc = services.find((x) => x.id === s.id && x.category !== "print");
@@ -125,17 +155,20 @@ export async function POST(req: Request) {
       qty,
       unit_price: svc.price,
       amount: round2(qty * svc.price),
+      detail: s.all ? "all files together, in this order" : null,
     });
   }
 
   const total = round2(items.reduce((a, i) => a + Number(i.amount), 0));
-  if ((payment === "online" || payment === "upi") && total < 1) return bad("Paying by UPI needs a total of at least ₹1.");
+  if ((payment === "online" || payment === "upi") && total < 1) return bad("Paying by UPI needs a total of at least ₹1. Pick a paid service, or order at the counter.");
   // Xero's share. Online: deducted automatically. Cash orders: billed weekly on the 5% plan, nothing on ₹399/month.
   const plan = planOn(await getPlanPeriods(shop.id), istDate());
-  const commission = payment === "online" || plan !== "monthly" ? round2((total * COMMISSION_PCT) / 100) : 0;
+  // Nothing at all during the shop's free days.
+  const onFree = shop.billing_starts_on > istDate();
+  const commission = !onFree && (payment === "online" || plan !== "monthly") ? round2((total * COMMISSION_PCT) / 100) : 0;
   const shopAmount = round2(total - commission);
 
-  const { error: itemErr } = await db.from("order_items").insert(items);
+  const { error: itemErr } = await db.from("order_items").insert(items, { defaultToNull: false }); // file and service rows have different columns
   if (itemErr) return bad("Couldn't save your order. Please try again.", 500);
 
   let razorpayOrderId: string | null = null;

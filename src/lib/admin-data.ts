@@ -2,7 +2,7 @@ import "server-only";
 import { notFound, redirect } from "next/navigation";
 import { supabaseServer } from "./supabase/server";
 import { supabaseAdmin } from "./supabase/admin";
-import { addDays, istDate, istStart, mondayOf, planOn, type PlanPeriod } from "./billing-shared";
+import { addDays, freeDaysLeft, istDate, istStart, mondayOf, planOn, type PlanPeriod } from "./billing-shared";
 import { round2 } from "./pricing";
 import type { Plan } from "./config";
 
@@ -50,6 +50,7 @@ export type AShop = {
   accepts_remote: boolean;
   razorpay_account_id: string | null;
   created_at: string;
+  billing_starts_on: string;
 };
 export type AOrder = {
   id: string;
@@ -172,6 +173,7 @@ export type ShopStats = {
   shop: AShop;
   plan: Plan | null;
   pendingPlan: { plan: Plan; starts_on: string } | null;
+  freeLeft: number; // days left on the free plan, 0 once it is over
   status: "open" | "closed" | "paused";
   orders: number;
   printedOrders: number;
@@ -203,6 +205,7 @@ export function computeShopStats(data: Awaited<ReturnType<typeof loadAdminData>>
     return {
       shop,
       plan,
+      freeLeft: freeDaysLeft(shop.billing_starts_on, today),
       pendingPlan: pending ? { plan: pending.plan, starts_on: pending.starts_on } : null,
       status: overdue.length ? "paused" : shop.is_open ? "open" : "closed",
       orders: orders.length,
@@ -281,6 +284,16 @@ export function dailySeries(orders: AOrder[], days: number) {
     }
   }
   return out;
+}
+
+/** Login email of every shop owner, by user id. */
+export async function loadOwnerEmails() {
+  const map = new Map<string, { email: string; lastLogin: string | null }>();
+  try {
+    const { data } = await supabaseAdmin().auth.admin.listUsers({ perPage: 1000 });
+    for (const u of data?.users ?? []) map.set(u.id, { email: u.email ?? "", lastLogin: u.last_sign_in_at ?? null });
+  } catch {}
+  return map;
 }
 
 /** Accounts that signed up but never created a shop (leads, or bots). */

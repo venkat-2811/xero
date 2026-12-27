@@ -26,7 +26,7 @@ export async function getPlanPeriods(shopId: string) {
 
 /* ---------------- bills ---------------- */
 
-type ShopRow = { id: string; name: string; owner_name: string; phone: string };
+type ShopRow = { id: string; name: string; owner_name: string; phone: string; billing_starts_on: string };
 
 /** Creates the bills for the week and month that just ended. Safe to run every day. */
 export async function generateBills(today = istDate()) {
@@ -37,7 +37,7 @@ export async function generateBills(today = istDate()) {
   const monthEnd = lastOfMonth(monthStart);
 
   const [{ data: shops }, { data: periods }] = await Promise.all([
-    db.from("shops").select("id,name,owner_name,phone"),
+    db.from("shops").select("id,name,owner_name,phone,billing_starts_on"),
     db.from("plan_periods").select("shop_id,plan,starts_on"),
   ]);
   const created: string[] = [];
@@ -56,6 +56,8 @@ export async function generateBills(today = istDate()) {
       (o) =>
         o.payment_method !== "online" && // online orders: Xero's share was already deducted at payment
         o.payment_status !== "refunded" &&
+        Number(o.commission) > 0 && // orders placed on the free plan carry no fee
+        istDate(new Date(o.billable_at)) >= shop.billing_starts_on &&
         planOn(mine, istDate(new Date(o.billable_at))) === "commission"
     );
     if (billable.length) {
@@ -72,7 +74,8 @@ export async function generateBills(today = istDate()) {
 
     // ₹399 plan: bill last month, counting only the days the shop was on it
     let monthlyDays = 0;
-    for (let d = monthStart; d <= monthEnd; d = addDays(d, 1)) if (planOn(mine, d) === "monthly") monthlyDays++;
+    for (let d = monthStart; d <= monthEnd; d = addDays(d, 1))
+      if (d >= shop.billing_starts_on && planOn(mine, d) === "monthly") monthlyDays++;
     if (monthlyDays > 0) {
       const id = await createInvoice(shop, {
         plan: "monthly",

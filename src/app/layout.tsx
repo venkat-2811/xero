@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { ShareSetup } from "@/components/ShareSetup";
 
 export const metadata: Metadata = {
   title: { default: "Xero · Scan. Print. Go.", template: "%s · Xero" },
@@ -27,7 +28,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=Noto+Sans+Telugu:wght@400;600&display=swap"
         />
       </head>
-      <body>{children}</body>
+      <body>
+        {children}
+        <ShareSetup />
+      </body>
     </html>
   );
 }

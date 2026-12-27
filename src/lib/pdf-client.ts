@@ -3,12 +3,25 @@
 // Everything a customer adds is turned into a PDF in their own browser before upload,
 // so the shop always receives one predictable, print-ready format.
 
-import { PDFDocument, degrees } from "pdf-lib";
+import {
+  PDFDocument,
+  degrees,
+  fill,
+  popGraphicsState,
+  pushGraphicsState,
+  rectangle,
+  rgb,
+  setFillingGrayscaleColor,
+  setGraphicsState,
+  type PDFPage,
+} from "pdf-lib";
 
 const A4: [number, number] = [595.28, 841.89]; // points
 const MM = 72 / 25.4;
 
 export class FriendlyError extends Error {}
+/** Password-protected PDF, e.g. e-Aadhaar or a bank statement. */
+export class LockedPdfError extends Error {}
 
 export async function readPdf(file: Blob): Promise<{ bytes: Uint8Array; pages: number }> {
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -18,9 +31,7 @@ export async function readPdf(file: Blob): Promise<{ bytes: Uint8Array; pages: n
   } catch (e) {
     const msg = String((e as Error)?.message || e);
     if (/encrypt/i.test(msg)) {
-      throw new FriendlyError(
-        "This PDF is password-protected (like e-Aadhaar). Open it, remove the password or “Print to PDF”, then add it again."
-      );
+      throw new LockedPdfError("This PDF has a password.");
     }
     throw new FriendlyError("This PDF couldn't be read. Try saving it again as PDF.");
   }
@@ -183,11 +194,76 @@ export async function idCardToPdf(front: Blob, back: Blob | null) {
   return { bytes: out, pages: 1 };
 }
 
+/**
+ * Puts 2 or 4 pages on each side of paper (notes, slides). Only the chosen pages are used, in order.
+ * Portrait pages: 2 → side by side on a landscape sheet. Landscape slides: 2 → stacked on a portrait sheet.
+ */
+export async function pagesPerSide(bytes: Uint8Array, pages: number[], n: 2 | 4) {
+  const src = await PDFDocument.load(bytes);
+  const out = await PDFDocument.create();
+  const size = (i: number) => {
+    const p = src.getPage(i);
+    const box = p.getCropBox();
+    const turn = (((p.getRotation().angle % 360) + 360) % 360) as 0 | 90 | 180 | 270;
+    const flat = turn % 180 === 0;
+    return { p, box, turn, w: flat ? box.width : box.height, h: flat ? box.height : box.width };
+  };
+  const first = size(pages[0]);
+  const wide = first.w > first.h;
+  const landscapeSheet = n === 2 ? !wide : wide;
+  const [W, H] = landscapeSheet ? [A4[1], A4[0]] : A4;
+  const cols = n === 4 ? 2 : landscapeSheet ? 2 : 1;
+  const rows = n / cols;
+  const margin = 16;
+  const gap = 10;
+  const cw = (W - 2 * margin - (cols - 1) * gap) / cols;
+  const ch = (H - 2 * margin - (rows - 1) * gap) / rows;
+
+  for (let s = 0; s < pages.length; s += n) {
+    const sheet = out.addPage([W, H]);
+    for (let k = 0; k < n && s + k < pages.length; k++) {
+      const { p, box, turn, w, h } = size(pages[s + k]);
+      const scale = Math.min(cw / w, ch / h);
+      const dw = w * scale;
+      const dh = h * scale;
+      const x = margin + (k % cols) * (cw + gap) + (cw - dw) / 2;
+      const y = H - margin - Math.floor(k / cols) * (ch + gap) - ch + (ch - dh) / 2;
+      sheet.drawRectangle({ x, y, width: dw, height: dh, borderColor: rgb(0.8, 0.8, 0.8), borderWidth: 0.5 });
+      let embedded;
+      try {
+        embedded = await out.embedPage(p, { left: box.x, bottom: box.y, right: box.x + box.width, top: box.y + box.height });
+      } catch {
+        continue; // a completely blank page has nothing to embed
+      }
+      // /Rotate is clockwise; pdf-lib turns anticlockwise around the bottom-left corner
+      const at = { 0: [x, y], 90: [x, y + dh], 180: [x + dw, y + dh], 270: [x + dw, y] }[turn];
+      sheet.drawPage(embedded, { x: at[0], y: at[1], xScale: scale, yScale: scale, rotate: degrees(-turn) });
+    }
+  }
+  const saved = await out.save();
+  return { bytes: saved, pages: out.getPageCount() };
+}
+
 /* ------------------------------------------------------------------ */
 /* Shop owner side: build one print-ready PDF for a batch and print it */
 /* ------------------------------------------------------------------ */
 
-export type PrintPart = { bytes: ArrayBuffer; pages: number[]; copies: number; duplex: boolean };
+export type PrintPart = {
+  bytes: ArrayBuffer;
+  pages: number[];
+  copies: number;
+  duplex: boolean;
+  /** Pages to print in grey even though the job goes to a colour printer. */
+  grey?: Set<number>;
+};
+
+/** Lays a white sheet in "saturation" mode over the page: the colour goes, text stays sharp. */
+function makeGrey(p: PDFPage) {
+  const { context } = p.doc;
+  const gs = p.node.newExtGState("XeroGrey", context.obj({ Type: "ExtGState", BM: "Saturation", ca: 1 }));
+  const box = p.getMediaBox();
+  p.pushOperators(pushGraphicsState(), setGraphicsState(gs), setFillingGrayscaleColor(1), rectangle(box.x, box.y, box.width, box.height), fill(), popGraphicsState());
+}
 
 export async function buildPrintPdf(parts: PrintPart[]) {
   const out = await PDFDocument.create();
@@ -195,7 +271,12 @@ export async function buildPrintPdf(parts: PrintPart[]) {
     const src = await PDFDocument.load(part.bytes);
     for (let c = 0; c < part.copies; c++) {
       const copied = await out.copyPages(src, part.pages);
-      copied.forEach((p) => out.addPage(p));
+      copied.forEach((p, i) => {
+        out.addPage(p);
+        if (part.grey?.has(part.pages[i])) {
+          makeGrey(p);
+        }
+      });
       // keep each copy (and each file) starting on a fresh sheet when printing double-sided
       if (part.duplex && copied.length % 2 === 1) {
         const last = copied[copied.length - 1];

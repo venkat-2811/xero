@@ -61,7 +61,7 @@ export default function Home() {
         <div className="grid sm:grid-cols-4 gap-3">
           {[
             { icon: QrCode, t: "Scan the shop QR", d: "Or pick a shop near you and order from home." },
-            { icon: Upload, t: "Add anything", d: "PDFs, photos, typed text, images from the web, ID cards." },
+            { icon: Upload, t: "Add anything", d: "PDFs, photos, files shared from WhatsApp, ID cards. Choose colour page by page." },
             { icon: Wallet, t: "Pay", d: "Price shown upfront. Pay the shop by UPI, or cash at the counter." },
             { icon: Ticket, t: "Watch the live queue", d: "See how many are ahead of you. Collect when it's ready." },
           ].map(({ icon: Icon, t, d }, i) => (
@@ -79,7 +79,7 @@ export default function Home() {
         <div className="mt-6 rounded-3xl bg-ink text-white p-7 sm:p-10 grid sm:grid-cols-[1.3fr_1fr] gap-8 items-center">
           <div>
             <span className="pill bg-white/10 text-brand-2">For shop owners</span>
-            <h2 className="mt-3 text-3xl sm:text-4xl font-bold">₹0 to join. Pay 5% per order, or ₹399 a month.</h2>
+            <h2 className="mt-3 text-3xl sm:text-4xl font-bold">Free for 7 days. Then 5% per order, or ₹399 a month.</h2>
             <p className="mt-3 text-slate-300">
               Set your own prices for prints, lamination, binding and more. Customers pay you directly. You pay Xero only
               for what you print, or one flat monthly price. No phone full of WhatsApp files, no mixed-up jobs.

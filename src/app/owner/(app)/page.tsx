@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { parsePageRange, rupees } from "@/lib/pricing";
-import { buildPrintPdf, printPdfBytes } from "@/lib/pdf-client";
+import { buildPrintPdf, printPdfBytes, type PrintPart } from "@/lib/pdf-client";
 import type { Order, OrderItem } from "@/lib/types";
 import { useOwner, useShop } from "./OwnerContext";
 import { Toggle } from "./ShopForm";
@@ -235,11 +235,24 @@ function batchesOf(items: OrderItem[]) {
   }));
 }
 
+/** The customer's documents in the order they chose. B/W and colour pages of one document share a position. */
+function documentsOf(items: OrderItem[]) {
+  const map = new Map<number, OrderItem[]>();
+  for (const f of items.filter((i) => i.kind === "file").sort((a, b) => a.position - b.position)) {
+    map.set(f.position, [...(map.get(f.position) ?? []), f]);
+  }
+  return [...map.values()];
+}
+
 function JobCard({ job, position, onChanged }: { job: Job; position: number | null; onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [printed, setPrinted] = useState<Set<string>>(new Set());
   const [err, setErr] = useState("");
   const batches = batchesOf(job.items);
+  const docs = documentsOf(job.items);
+  const docNo = new Map(docs.map((d, i) => [d[0].position, i + 1]));
+  // one file with everything in order is possible when only the colour differs
+  const canPrintInOrder = batches.length > 1 && new Set(batches.map((b) => `${b.duplex}${b.items[0].paper}`)).size === 1;
   const services = job.items.filter((i) => i.kind === "service");
   const paid = job.payment_status === "paid";
   // Cash and UPI orders: nothing prints until the owner confirms the money arrived.
@@ -271,13 +284,40 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
     }
   };
 
+  const download = async (it: OrderItem) => {
+    const { data, error } = await supabaseBrowser().storage.from("jobs").download(it.file_path!);
+    if (error || !data) throw new Error(`Couldn't open “${it.file_name}”. The file may have been deleted.`);
+    return data;
+  };
+
+  /** Everything in the customer's order for a colour printer. B/W pages are turned grey. */
+  const printInOrder = () =>
+    act("print-all", async () => {
+      const parts: PrintPart[] = [];
+      for (const d of docs) {
+        const pagesOf = (it: OrderItem) => parsePageRange(it.page_range ?? "", it.page_count ?? 0) ?? [];
+        const all = d.length === 1 ? pagesOf(d[0]) : d.flatMap(pagesOf).sort((a, b) => a - b);
+        parts.push({
+          bytes: await (await download(d[0])).arrayBuffer(),
+          pages: all,
+          copies: d[0].copies,
+          duplex: d[0].duplex,
+          grey: new Set(d.filter((it) => !it.color).flatMap(pagesOf)),
+        });
+      }
+      // same number of copies everywhere → print whole sets: 1,2,3 then 1,2,3
+      const n = parts[0].copies;
+      const sets = parts.every((p) => p.copies === n) ? Array.from({ length: n }, () => parts.map((p) => ({ ...p, copies: 1 }))).flat() : parts;
+      printPdfBytes(await buildPrintPdf(sets));
+      setPrinted(new Set(batches.map((b) => b.label)));
+      if (job.status === "queued") await update({ status: "printing", printed_at: new Date().toISOString() });
+    });
+
   const print = (b: ReturnType<typeof batchesOf>[number]) =>
     act("print-" + b.label, async () => {
-      const sb = supabaseBrowser();
-      const parts = [];
+      const parts: PrintPart[] = [];
       for (const it of b.items) {
-        const { data, error } = await sb.storage.from("jobs").download(it.file_path!);
-        if (error || !data) throw new Error(`Couldn't open “${it.file_name}”. The file may have been deleted.`);
+        const data = await download(it);
         const pages = parsePageRange(it.page_range ?? "", it.page_count ?? 0) ?? [];
         parts.push({ bytes: await data.arrayBuffer(), pages, copies: it.copies, duplex: it.duplex });
       }
@@ -351,6 +391,12 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
         </div>
       )}
 
+      {batches.length > 1 && (
+        <p className="mx-4 mb-2 text-xs text-ink-2">
+          {batches.length} prints for this customer.{" "}
+          {docs.length > 1 ? "Numbers show the order to put the files in." : "Put the pages back in order after printing."}
+        </p>
+      )}
       {batches.map((b) => (
         <div key={b.label} className="mx-4 mb-3 rounded-xl border border-line overflow-hidden">
           <div className={`px-3 py-2 flex items-center justify-between text-sm font-semibold ${b.color ? "bg-[#fdf2f8] text-[#9d174d]" : "bg-paper text-ink"}`}>
@@ -362,10 +408,19 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
           <ul className="px-3 py-2 space-y-1 text-sm">
             {b.items.map((it) => (
               <li key={it.id} className="flex items-center gap-2">
-                <FileText size={14} className="text-muted shrink-0" />
-                <span className="truncate flex-1">{it.file_name}</span>
+                {docs.length > 1 ? (
+                  <span className="grid place-items-center size-5 shrink-0 rounded-full bg-ink text-white text-[11px] font-bold">{docNo.get(it.position)}</span>
+                ) : (
+                  <FileText size={14} className="text-muted shrink-0" />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{it.file_name}</span>
+                  {(it.page_range || it.detail) && (
+                    <span className="block text-xs text-muted">{[it.page_range && `pages ${it.page_range}`, it.detail].filter(Boolean).join(" · ")}</span>
+                  )}
+                </span>
                 <span className="text-muted tabular-nums whitespace-nowrap">
-                  {it.printed_pages}p{it.page_range ? ` (${it.page_range})` : ""} × {it.copies}
+                  {it.printed_pages}p × {it.copies}
                 </span>
               </li>
             ))}
@@ -404,13 +459,25 @@ function JobCard({ job, position, onChanged }: { job: Job; position: number | nu
         </div>
       ))}
 
+      {canPrintInOrder && active && !filesGone && !cashPending && (
+        <div className="mx-4 mb-3">
+          <button className="btn-ghost w-full" onClick={printInOrder} disabled={!!busy}>
+            {busy === "print-all" ? <Loader2 size={16} className="animate-spin" /> : <Printer size={16} />} Print all in order on the colour printer
+          </button>
+          <p className="mt-1 text-[11px] text-muted text-center">B/W pages come out grey. Choose Colour in the print window.</p>
+        </div>
+      )}
+
       {services.length > 0 && (
         <div className="mx-4 mb-3 rounded-xl bg-mint-2 border border-brand/15 px-3 py-2">
           <p className="text-xs font-semibold text-brand-dark uppercase tracking-wide">Also do</p>
           <ul className="mt-1 text-sm space-y-0.5">
             {services.map((s) => (
-              <li key={s.id} className="flex justify-between">
-                <span>{s.service_name}</span>
+              <li key={s.id} className="flex justify-between gap-3">
+                <span className="min-w-0">
+                  {s.service_name}
+                  {s.detail && <span className="block text-xs text-muted truncate">{s.detail}</span>}
+                </span>
                 <b>× {s.qty}</b>
               </li>
             ))}

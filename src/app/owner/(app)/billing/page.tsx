@@ -16,6 +16,7 @@ import {
   addDays,
   firstOfNextMonth,
   fmtDate,
+  freeDaysLeft,
   invoiceLabel,
   istDate,
   istStart,
@@ -108,6 +109,8 @@ export default function BillingPage() {
   );
   const commissionCost30 = round2((last30 * COMMISSION_PCT) / 100);
 
+  const freeLeft = shop.billing_starts_on ? freeDaysLeft(shop.billing_starts_on, today) : 0;
+
   const switchTo = async (plan: Plan) => {
     setSwitching(plan);
     setMsg("");
@@ -176,6 +179,18 @@ export default function BillingPage() {
         );
       })}
 
+      {freeLeft > 0 && (
+        <section className="rounded-2xl bg-mint border border-brand/20 p-5">
+          <p className="font-display text-xl font-bold">
+            Free plan · {freeLeft === 1 ? "last day" : `${freeLeft} days left`}
+          </p>
+          <p className="mt-1 text-sm text-ink-2">
+            You pay Xero nothing for orders placed before {fmtDate(shop.billing_starts_on!, { weekday: "long", day: "numeric", month: "long" })}. From that day,{" "}
+            <b>{PLAN_NAME[current]}</b> starts. Pick the other plan below if it suits you better.
+          </p>
+        </section>
+      )}
+
       {/* Plans */}
       <section className="grid sm:grid-cols-2 gap-3">
         {(["commission", "monthly"] as Plan[]).map((p) => {
@@ -229,7 +244,7 @@ export default function BillingPage() {
       </section>
       {msg && <p className="text-sm text-brand-dark">{msg}</p>}
       <p className="text-xs text-muted -mt-2">
-        Plan changes start on the 1st of next month (straight away if you haven&apos;t printed any Xero orders yet).
+        Plan changes start on the 1st of next month (straight away during your free plan, or if you haven&apos;t printed any Xero orders yet).
       </p>
 
       {/* Running total */}
@@ -237,14 +252,16 @@ export default function BillingPage() {
         <div className="card p-5">
           <p className="text-sm text-muted">{current === "commission" ? "Xero fee so far this week" : "This month"}</p>
           <p className="font-display text-3xl font-bold mt-1">
-            {current === "commission" ? rupees(week.fee) : rupees(MONTHLY_PLAN_PRICE)}
+            {current === "commission" ? rupees(week.fee) : freeLeft > 0 ? "₹0" : rupees(MONTHLY_PLAN_PRICE)}
           </p>
           <p className="text-xs text-muted mt-1">
             {current === "commission"
               ? `${week.orders} order${week.orders === 1 ? "" : "s"} printed since Monday · billed next Monday${
                   carriedTotal > 0 ? ` · plus ${rupees(carriedTotal)} carried` : ""
                 }`
-              : `Billed on ${fmtDate(firstOfNextMonth(today), { day: "numeric", month: "long" })}`}
+              : freeLeft > 0
+                ? `Free until ${fmtDate(addDays(shop.billing_starts_on!, -1), { day: "numeric", month: "long" })}. After that you pay only for the days you use.`
+                : `Billed on ${fmtDate(firstOfNextMonth(today), { day: "numeric", month: "long" })}`}
           </p>
         </div>
         <div className="card p-5">

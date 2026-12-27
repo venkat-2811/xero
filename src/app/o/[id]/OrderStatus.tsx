@@ -15,6 +15,8 @@ type Item = {
   kind: "file" | "service";
   file_name: string | null;
   printed_pages: number | null;
+  page_range: string | null;
+  detail: string | null;
   color: boolean;
   duplex: boolean;
   paper: string;
@@ -314,13 +316,14 @@ export default function OrderStatus({ id, token }: { id: string; token: string }
                   <span className="block truncate text-ink">{it.kind === "file" ? it.file_name : it.service_name}</span>
                   <span className="text-muted text-xs">
                     {it.kind === "file"
-                      ? `${it.printed_pages} page${(it.printed_pages ?? 0) > 1 ? "s" : ""} × ${it.copies} · ${it.color ? "Colour" : "B/W"} · ${
+                      ? `${it.printed_pages} page${(it.printed_pages ?? 0) > 1 ? "s" : ""}${it.page_range ? ` (${it.page_range})` : ""} × ${it.copies} · ${it.color ? "Colour" : "B/W"} · ${
                           it.duplex ? "both sides" : "one side"
                         } · ${it.paper}`
                       : `× ${it.qty}`}
+                    {it.detail && ` · ${it.detail}`}
                   </span>
                 </span>
-                <span className="tabular-nums">{rupees(it.amount)}</span>
+                <span className="tabular-nums">{Number(it.amount) === 0 ? "Free" : rupees(it.amount)}</span>
               </li>
             ))}
           </ul>

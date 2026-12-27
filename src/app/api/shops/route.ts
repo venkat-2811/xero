@@ -48,7 +48,8 @@ export async function GET(req: Request) {
       ? db.from("shops").select("id,razorpay_account_id,upi_id").in("id", ids)
       : Promise.resolve({ data: [] as { id: string; razorpay_account_id: string | null; upi_id: string | null }[] }),
   ]);
-  const online = new Set((pay.data ?? []).filter((p) => onlineAvailable(p)).map((p) => p.id));
+  // orders from home need a way to pay before coming: the shop's UPI, or online payment
+  const canPayAhead = new Set((pay.data ?? []).filter((p) => !!p.upi_id || onlineAvailable(p)).map((p) => p.id));
   const { data: overdue } = ids.length
     ? await db.from("invoices").select("shop_id").in("shop_id", ids).eq("status", "open").lt("due_at", new Date().toISOString())
     : { data: [] as { shop_id: string }[] };
@@ -70,7 +71,7 @@ export async function GET(req: Request) {
       lat: s.lat,
       lng: s.lng,
       is_open: s.is_open,
-      accepts_remote: s.accepts_remote && online.has(s.id) && !paused.has(s.id),
+      accepts_remote: s.accepts_remote && canPayAhead.has(s.id) && !paused.has(s.id),
       paused: paused.has(s.id),
       hours: s.hours,
       distance_km: s.distance_km,

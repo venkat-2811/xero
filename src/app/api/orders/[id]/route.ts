@@ -16,7 +16,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     db.from("shops").select(PUBLIC_SHOP_COLS).eq("id", order.shop_id).single(),
     db
       .from("order_items")
-      .select("id,kind,file_name,source_kind,page_count,printed_pages,color,duplex,paper,copies,service_name,qty,unit_price,amount")
+      .select("id,kind,file_name,source_kind,page_count,page_range,printed_pages,detail,color,duplex,paper,copies,service_name,qty,unit_price,amount")
       .eq("order_id", id)
       .order("position"),
     order.status === "queued" || order.status === "printing"

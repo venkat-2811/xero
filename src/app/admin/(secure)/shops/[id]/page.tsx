@@ -2,11 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink, MapPin, Phone } from "lucide-react";
 import { Kpi, StatusPill, Table } from "@/components/admin/ui";
-import { computeShopStats, dailySeries, fmtWhen, loadAdminData } from "@/lib/admin-data";
+import { computeShopStats, dailySeries, fmtWhen, loadAdminData, loadOwnerEmails } from "@/lib/admin-data";
 import { fmtDate, invoiceLabel, PLAN_NAME } from "@/lib/billing-shared";
 import { rupees } from "@/lib/pricing";
 import { directionsUrl } from "@/lib/geo";
-import { linkAccount, settleInvoice } from "@/app/admin/actions";
+import { extendFree, linkAccount, settleInvoice } from "@/app/admin/actions";
+import { LoginLink } from "@/components/admin/LoginLink";
 
 export default async function AdminShop({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -15,6 +16,7 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
   const s = computeShopStats(data)[0];
   if (!s) notFound();
   const shop = s.shop;
+  const owner = (await loadOwnerEmails()).get(shop.owner_id);
   const series = dailySeries(data.orders, 30);
   const maxDay = Math.max(1, ...series.map((d) => d.orders));
   const rangeLabel = "all time";
@@ -44,7 +46,7 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
             <a href={`tel:${shop.phone}`} className="inline-flex items-center gap-1 hover:text-ink">
               <Phone size={13} /> {shop.phone}
             </a>{" "}
-            · joined {fmtWhen(shop.created_at)} · {s.plan ? PLAN_NAME[s.plan] : "no plan"}
+            · {owner?.email ?? "no email"} · joined {fmtWhen(shop.created_at)} · {s.plan ? PLAN_NAME[s.plan] : "no plan"}
             {s.pendingPlan && ` → ${PLAN_NAME[s.pendingPlan.plan]} from ${fmtDate(s.pendingPlan.starts_on, { day: "numeric", month: "short" })}`}
           </p>
           <p className="text-sm text-muted flex items-center gap-1">
@@ -63,6 +65,24 @@ export default async function AdminShop({ params }: { params: Promise<{ id: stri
           )}
         </div>
       </div>
+
+      <section className="card p-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+        <div className="flex-1 min-w-[220px]">
+          <p className="font-semibold">
+            {s.freeLeft > 0 ? `Free plan · ${s.freeLeft} day${s.freeLeft > 1 ? "s" : ""} left` : "Free plan is over"}
+          </p>
+          <p className="text-sm text-muted">
+            {s.plan ? PLAN_NAME[s.plan] : "Plan"} {s.freeLeft > 0 ? "starts" : "started"} on{" "}
+            {fmtDate(shop.billing_starts_on, { day: "numeric", month: "short", year: "numeric" })} · owner{" "}
+            {owner?.lastLogin ? `last logged in ${fmtWhen(owner.lastLogin)}` : "hasn't logged in yet"}
+          </p>
+        </div>
+        <form action={extendFree}>
+          <input type="hidden" name="shop_id" value={shop.id} />
+          <button className="btn-ghost h-9 text-sm">Give 7 more free days</button>
+        </form>
+        <LoginLink shopId={shop.id} phone={shop.phone} shopName={shop.name} ownerName={shop.owner_name} />
+      </section>
 
       <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Kpi dark label="Paid to Xero (all time)" value={rupees(s.paidToXero)} sub={`${rupees(s.billed)} billed in total`} />

@@ -20,10 +20,9 @@ export const BUSINESS = {
   legalName: "FNDORA", // as on the Shops & Establishments certificate
   operator: "Sunkara Venkata Karthik Sai", // proprietor
   udyam: "UDYAM-TS-02-0405426",
-  email: process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "venkatakarthiksai.s@gmail.com",
-  phone: process.env.NEXT_PUBLIC_SUPPORT_PHONE || "+91 93472 87154",
+  email: "venkatakarthiksai.s@gmail.com",
+  phone: "+91 93472 87154",
   address:
-    process.env.NEXT_PUBLIC_BUSINESS_ADDRESS ||
     "FNDORA, 6th Floor, Google for Startups, T-Hub, Raidurgam Panmaktha, Serilingampally, Rangareddy, Hyderabad, Telangana 500081, India",
 };
 

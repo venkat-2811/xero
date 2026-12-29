@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowRight, MapPin, QrCode, ShieldCheck, Store, Ticket, Upload, Wallet, Zap } from "lucide-react";
+import { SiteFooter } from "@/components/Site";
 import { Logo } from "@/components/Logo";
 
 export default function Home() {
@@ -7,9 +8,12 @@ export default function Home() {
     <main className="min-h-dvh bg-[linear-gradient(180deg,#f0fdf4_0%,#fff_420px)]">
       <header className="mx-auto max-w-5xl px-4 sm:px-6 h-16 flex items-center justify-between">
         <Logo />
-        <Link href="/owner/login" className="text-sm font-medium text-ink-2 hover:text-ink">
-          Shop login
-        </Link>
+        <nav className="flex items-center gap-4 sm:gap-6 text-sm font-medium text-ink-2">
+          <Link href="/services" className="hover:text-ink">Services</Link>
+          <Link href="/about" className="hidden sm:block hover:text-ink">About</Link>
+          <Link href="/contact" className="hidden sm:block hover:text-ink">Contact</Link>
+          <Link href="/owner/login" className="hover:text-ink">Shop login</Link>
+        </nav>
       </header>
 
       <section className="mx-auto max-w-3xl px-4 sm:px-6 pt-10 sm:pt-16 pb-12 text-center">
@@ -104,15 +108,7 @@ export default function Home() {
         </div>
       </section>
 
-      <footer className="border-t border-line py-6 text-center text-sm text-muted space-y-2">
-        <p>Xero · a Fndora product · Made in Hyderabad</p>
-        <p className="flex justify-center gap-4">
-          <a href="/policies#terms" className="hover:text-ink">Terms</a>
-          <a href="/policies#privacy" className="hover:text-ink">Privacy</a>
-          <a href="/policies#refunds" className="hover:text-ink">Refunds</a>
-          <a href="/policies#contact" className="hover:text-ink">Contact</a>
-        </p>
-      </footer>
+      <SiteFooter />
     </main>
   );
 }

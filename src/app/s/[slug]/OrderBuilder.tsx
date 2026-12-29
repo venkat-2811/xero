@@ -525,8 +525,12 @@ export default function OrderBuilder({
 
         <p className="flex items-center justify-center gap-2 text-xs text-muted py-2">
           <ShieldCheck size={14} className="text-brand" /> Your files are deleted automatically after printing ·{" "}
-          <a href="/policies" className="underline">
-            Terms &amp; refunds
+          <a href="/terms" className="underline">
+            Terms
+          </a>{" "}
+          ·{" "}
+          <a href="/refunds" className="underline">
+            Refunds
           </a>
         </p>
       </div>
@@ -1019,9 +1023,19 @@ function CheckoutSheet({
               <span className="tabular-nums">{price(l.amount, rupees)}</span>
             </div>
           ))}
-          <div className="mt-2 pt-2 border-t border-line flex justify-between font-semibold">
-            <span>Total</span>
-            <span>{rupees(total)}</span>
+          <div className="mt-2 pt-2 border-t border-line space-y-0.5">
+            <div className="flex justify-between text-ink-2">
+              <span>MRP (all taxes included)</span>
+              <span className="tabular-nums">{rupees(total)}</span>
+            </div>
+            <div className="flex justify-between text-ink-2">
+              <span>Discount</span>
+              <span className="tabular-nums">₹0</span>
+            </div>
+            <div className="flex justify-between text-base font-semibold">
+              <span>You pay</span>
+              <span className="tabular-nums">{rupees(total)}</span>
+            </div>
           </div>
         </div>
       </div>

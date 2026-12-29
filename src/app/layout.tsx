@@ -11,6 +11,7 @@ export const metadata: Metadata = {
   title: { default: "Xero · Scan. Print. Go.", template: "%s · Xero" },
   description:
     "Print from your phone at any xerox shop. Scan the shop's QR, add files, pay, get your queue number. Files auto-delete after printing.",
+  metadataBase: new URL("https://xero.fndora.com"),
   manifest: "/manifest.webmanifest",
   applicationName: "Xero",
 };

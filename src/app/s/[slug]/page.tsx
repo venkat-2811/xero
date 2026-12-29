@@ -9,7 +9,14 @@ type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ src?: 
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const page = await getShopPage((await params).slug);
-  return { title: page ? `Print at ${page.shop.name}` : "Shop not found" };
+  if (!page) return { title: "Shop not found" };
+  const { name, area, city, slug } = page.shop;
+  const place = [area, city].filter(Boolean).join(", ");
+  return {
+    title: `${name}${area ? `, ${area}` : ""} · Print online`,
+    description: `Send your documents to ${name}${place ? ` in ${place}` : ""}. See the price, order online and collect your prints without waiting in line.`,
+    alternates: { canonical: `/s/${slug}` },
+  };
 }
 
 export default async function ShopPage({ params, searchParams }: Props) {

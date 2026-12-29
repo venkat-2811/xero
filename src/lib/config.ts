@@ -17,10 +17,14 @@ export type PaymentMethod = "online" | "upi" | "counter";
 /** Shown on the policy pages and footer. Razorpay checks these during account activation. */
 export const BUSINESS = {
   name: "Xero by Fndora",
-  operator: "Sunkara Venkata Karthik Sai", // legal operator until Fndora is incorporated
-  email: process.env.NEXT_PUBLIC_SUPPORT_EMAIL ?? "",
-  phone: process.env.NEXT_PUBLIC_SUPPORT_PHONE ?? "",
-  address: process.env.NEXT_PUBLIC_BUSINESS_ADDRESS ?? "Hyderabad, Telangana, India",
+  legalName: "FNDORA", // as on the Shops & Establishments certificate
+  operator: "Sunkara Venkata Karthik Sai", // proprietor
+  udyam: "UDYAM-TS-02-0405426",
+  email: process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "venkatakarthiksai.s@gmail.com",
+  phone: process.env.NEXT_PUBLIC_SUPPORT_PHONE || "+91 93472 87154",
+  address:
+    process.env.NEXT_PUBLIC_BUSINESS_ADDRESS ||
+    "FNDORA, 6th Floor, Google for Startups, T-Hub, Raidurgam Panmaktha, Serilingampally, Rangareddy, Hyderabad, Telangana 500081, India",
 };
 
 /** Who shop owners call about their plan. */

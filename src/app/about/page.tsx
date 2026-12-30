@@ -28,6 +28,26 @@ export default function About() {
         </p>
       </section>
       <section>
+        <h2>How it works</h2>
+        <ul>
+          <li>A print shop signs up, sets its prices and puts its Xero QR code on the counter.</li>
+          <li>A customer opens the shop&apos;s page, uploads files, picks the print options and sees the total.</li>
+          <li>The customer pays the shop, and the shop prints the order.</li>
+          <li>The customer collects the prints at the counter. Xero doesn&apos;t deliver.</li>
+        </ul>
+        <p>
+          The shop does the printing. Xero provides the website, the ordering page and the queue. See{" "}
+          <Link href="/partner-shops" className="text-brand-dark underline">every shop on Xero</Link>.
+        </p>
+      </section>
+      <section>
+        <h2>How payments work</h2>
+        <p>
+          Today customers pay the shop directly, to the shop&apos;s own UPI ID or in cash. That money doesn&apos;t pass through Xero. We earn only from the fee
+          that shops pay us.
+        </p>
+      </section>
+      <section>
         <h2>Your files stay private</h2>
         <p>
           Only the shop you choose can open your files, and they are deleted automatically once you have your prints. Read how in our{" "}

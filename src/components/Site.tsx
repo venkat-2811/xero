@@ -4,6 +4,7 @@ import { BUSINESS } from "@/lib/config";
 
 const LINKS = [
   ["/services", "Services & prices"],
+  ["/partner-shops", "Shops on Xero"],
   ["/about", "About us"],
   ["/contact", "Contact us"],
   ["/terms", "Terms & conditions"],

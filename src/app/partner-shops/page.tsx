@@ -8,7 +8,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 
 export const metadata: Metadata = {
   title: "Shops on Xero",
-  description: "Every print shop on Xero, with its address, services and prices.",
+  description: "The print shops where Xero is being tested, with their services and prices.",
   alternates: { canonical: "/partner-shops" },
 };
 export const revalidate = 300;
@@ -52,7 +52,8 @@ export default async function PartnerShops() {
       <main className="flex-1 mx-auto w-full max-w-5xl px-4 sm:px-6 py-10">
         <h1 className="text-3xl sm:text-4xl font-bold text-ink">Shops on Xero</h1>
         <p className="mt-3 text-ink-2 max-w-2xl">
-          Every shop that has joined, with the services it has priced so far. Shops join on their own and set their own prices, so this list grows as new shops sign up.
+          Xero is new and in its testing stage. These are the shops where we are trying it out, with the owners&apos; permission. They are not paying customers or
+          business partners yet.
         </p>
         {!shops && <p className="mt-8 card p-5 text-ink-2">The list couldn&apos;t load. Please refresh the page.</p>}
         <ul className="mt-8 grid gap-4 md:grid-cols-2">

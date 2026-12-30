@@ -37,7 +37,7 @@ export default function About() {
         </ul>
         <p>
           The shop does the printing. Xero provides the website, the ordering page and the queue. See{" "}
-          <Link href="/partner-shops" className="text-brand-dark underline">every shop on Xero</Link>.
+          <Link href="/partner-shops" className="text-brand-dark underline">the shops where we are testing it</Link>.
         </p>
       </section>
       <section>
